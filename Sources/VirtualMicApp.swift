@@ -209,9 +209,9 @@ struct AudioSettingsControls: View {
             var updated = settings
             updated.tone = tone
             if tone == AudioToneConcert {
-                updated.suppression = false
-                updated.echo = true
-                updated.reverb = true
+                updated.suppression = 0
+                updated.echo = 100
+                updated.reverb = 100
             }
             settings = updated
         }
@@ -225,13 +225,28 @@ struct AudioSettingsControls: View {
                 Text("Vokal Konser").tag(AudioToneConcert)
             }
             .help("Studio memperjelas ucapan. Vokal Konser memakai EQ dan kompresi untuk nyanyian, serta menyalakan Echo dan Reverb.")
-            Toggle("Penyaring bising", isOn: $settings.suppression)
-            Toggle("Echo ringan", isOn: $settings.echo)
+            levelSlider("Penyaring bising", level: $settings.suppression)
+            levelSlider("Echo ringan", level: $settings.echo)
                 .help("Tambahkan satu pantulan pendek pada suara.")
-            Toggle("Reverb", isOn: $settings.reverb)
+            levelSlider("Reverb", level: $settings.reverb)
                 .help("Tambahkan gema ruangan yang memudar.")
         }
-        .toggleStyle(.switch)
+    }
+
+    private func levelSlider(_ title: String, level: Binding<UInt32>) -> some View {
+        let value = Binding(get: { Double(level.wrappedValue) }, set: { level.wrappedValue = UInt32($0.rounded()) })
+        return HStack {
+            Text(title)
+                .frame(width: 112, alignment: .leading)
+                .accessibilityHidden(true)
+            Slider(value: value, in: 0...100, step: 1)
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text("\(level.wrappedValue)%"))
+            Text("\(level.wrappedValue)%")
+                .monospacedDigit()
+                .frame(width: 42, alignment: .trailing)
+                .accessibilityHidden(true)
+        }
     }
 }
 

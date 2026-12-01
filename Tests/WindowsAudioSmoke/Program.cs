@@ -7,13 +7,17 @@ static void Check(bool condition, string description)
         throw new InvalidOperationException(description);
 }
 
-var dry = new AudioSettings(false, Tone.Clean, false, false);
+var dry = new AudioSettings(0, Tone.Clean, 0, 0);
 var original = new float[480];
 original[0] = 0.5f;
 Check(AudioPipeline.Preview(original, dry).SequenceEqual(original), "Pratinjau bypass harus sama dengan aslinya.");
-float[] wet = AudioPipeline.Preview(original, dry with { Reverb = true });
+float[] wet = AudioPipeline.Preview(original, dry with { Reverb = 100 });
 Check(wet.Length > original.Length && wet.Skip(original.Length).Any(x => x != 0),
     "Reverb harus menyertakan ekor setelah rekaman.");
+float[] half = AudioPipeline.Preview(original, dry with { Reverb = 50 });
+Check(half.Length == wet.Length && half[0] == original[0] &&
+      half.Zip(wet).Skip(1).All(pair => Math.Abs(pair.First - pair.Second * 0.5f) < 0.000001f),
+    "Nilai reverb harus sampai ke mesin audio tanpa dibulatkan menjadi hidup atau mati.");
 
 byte[] pcm = MemoryMarshal.AsBytes(original.AsSpan()).ToArray();
 var preview = new VoiceRecording(original);

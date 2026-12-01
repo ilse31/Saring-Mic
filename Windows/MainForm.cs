@@ -10,9 +10,9 @@ internal sealed class MainForm : Form
 
     private readonly ComboBox microphones = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
     private readonly ComboBox tones = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
-    private readonly CheckBox suppression = new() { Text = "Penyaring bising", AutoSize = true, Checked = true };
-    private readonly CheckBox echo = new() { Text = "Echo ringan", AutoSize = true };
-    private readonly CheckBox reverb = new() { Text = "Reverb", AutoSize = true };
+    private readonly TrackBar suppression = new() { Maximum = 100, Value = 100 };
+    private readonly TrackBar echo = new() { Maximum = 100 };
+    private readonly TrackBar reverb = new() { Maximum = 100 };
     private readonly Button refresh = new() { Text = "Segarkan", AutoSize = true };
     private readonly Button live = new() { Text = "Mulai", AutoSize = true };
     private readonly Button record = new() { Text = "Mulai Rekam", AutoSize = true };
@@ -38,7 +38,7 @@ internal sealed class MainForm : Form
     private bool quitting;
 
     private Endpoint? Input => microphones.SelectedItem as Endpoint;
-    private AudioSettings Settings => new(suppression.Checked, (Tone)tones.SelectedIndex, echo.Checked, reverb.Checked);
+    private AudioSettings Settings => new((uint)suppression.Value, (Tone)tones.SelectedIndex, (uint)echo.Value, (uint)reverb.Value);
 
     internal MainForm()
     {
@@ -47,7 +47,7 @@ internal sealed class MainForm : Form
         tray.Icon = Icon;
         AutoScaleMode = AutoScaleMode.Font;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(570, 340);
+        ClientSize = new Size(570, 430);
         MinimumSize = new Size(480, 380);
 
         var layout = new TableLayoutPanel
@@ -63,7 +63,9 @@ internal sealed class MainForm : Form
         tones.Items.AddRange(["Bersih", "Studio", "Vokal Konser"]);
         tones.SelectedIndex = 0;
         AddRow(layout, tones);
-        AddRow(layout, Flow(suppression, echo, reverb));
+        AddLevel(layout, "Penyaring bising", suppression);
+        AddLevel(layout, "Echo ringan", echo);
+        AddLevel(layout, "Reverb", reverb);
         AddRow(layout, Flow(live, install));
         AddRow(layout, new Label
         {
@@ -79,16 +81,13 @@ internal sealed class MainForm : Form
         microphones.SelectedIndexChanged += (_, _) => UpdateControls();
         live.Click += (_, _) => ToggleLive();
         trayLive.Click += (_, _) => ToggleLive();
-        suppression.CheckedChanged += (_, _) => ApplySettings();
-        echo.CheckedChanged += (_, _) => ApplySettings();
-        reverb.CheckedChanged += (_, _) => ApplySettings();
         tones.SelectedIndexChanged += (_, _) =>
         {
             if (Settings.Tone == Tone.Concert)
             {
                 changingPreset = true;
-                suppression.Checked = false;
-                echo.Checked = reverb.Checked = true;
+                suppression.Value = 0;
+                echo.Value = reverb.Value = 100;
                 changingPreset = false;
             }
             ApplySettings();
@@ -134,6 +133,27 @@ internal sealed class MainForm : Form
             layout.SetColumnSpan(first, 2);
         else
             layout.Controls.Add(second, 1, row);
+    }
+
+    private void AddLevel(TableLayoutPanel layout, string title, TrackBar slider)
+    {
+        slider.AccessibleName = title;
+        slider.Dock = DockStyle.Fill;
+        slider.TickStyle = TickStyle.None;
+        slider.AutoSize = false;
+        slider.Height = 27;
+        slider.LargeChange = 10;
+        var label = new Label
+        {
+            AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+            Text = $"{title} {slider.Value}%",
+        };
+        slider.ValueChanged += (_, _) =>
+        {
+            label.Text = $"{title} {slider.Value}%";
+            ApplySettings();
+        };
+        AddRow(layout, slider, label);
     }
 
     private static FlowLayoutPanel Flow(params Control[] controls)

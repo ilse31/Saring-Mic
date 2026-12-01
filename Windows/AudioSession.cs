@@ -7,7 +7,7 @@ namespace SaringMic;
 
 internal enum Tone { Clean, Studio, Concert }
 
-internal readonly record struct AudioSettings(bool Suppression, Tone Tone, bool Echo, bool Reverb);
+internal readonly record struct AudioSettings(uint Suppression, Tone Tone, uint Echo, uint Reverb);
 
 internal sealed unsafe class AudioPipeline : SafeHandleZeroOrMinusOneIsInvalid, IWaveProvider
 {
@@ -86,11 +86,10 @@ internal sealed unsafe class AudioPipeline : SafeHandleZeroOrMinusOneIsInvalid, 
         internal static extern void Destroy(IntPtr pipeline);
 
         [DllImport(Library, EntryPoint = "audio_pipeline_set_suppression", CallingConvention = CallingConvention.Cdecl)]
-        internal static extern void SetSuppression(AudioPipeline pipeline, [MarshalAs(UnmanagedType.I1)] bool enabled);
+        internal static extern void SetSuppression(AudioPipeline pipeline, uint percent);
 
         [DllImport(Library, EntryPoint = "audio_pipeline_set_effects", CallingConvention = CallingConvention.Cdecl)]
-        internal static extern void SetEffects(AudioPipeline pipeline, Tone tone,
-            [MarshalAs(UnmanagedType.I1)] bool echo, [MarshalAs(UnmanagedType.I1)] bool reverb);
+        internal static extern void SetEffects(AudioPipeline pipeline, Tone tone, uint echo, uint reverb);
 
         [DllImport(Library, EntryPoint = "audio_pipeline_capture", CallingConvention = CallingConvention.Cdecl)]
         internal static extern void Capture(AudioPipeline pipeline, float* input, nuint count);
@@ -99,14 +98,12 @@ internal sealed unsafe class AudioPipeline : SafeHandleZeroOrMinusOneIsInvalid, 
         internal static extern void Render(AudioPipeline pipeline, float* left, float* right, nuint count);
 
         [DllImport(Library, EntryPoint = "audio_preview_output_count", CallingConvention = CallingConvention.Cdecl)]
-        internal static extern nuint PreviewLength(nuint count, [MarshalAs(UnmanagedType.I1)] bool echo,
-            [MarshalAs(UnmanagedType.I1)] bool reverb);
+        internal static extern nuint PreviewLength(nuint count, uint echo, uint reverb);
 
         [DllImport(Library, EntryPoint = "audio_preview_render", CallingConvention = CallingConvention.Cdecl)]
         [return: MarshalAs(UnmanagedType.I1)]
-        internal static extern bool Preview(float* input, float* output, nuint count,
-            [MarshalAs(UnmanagedType.I1)] bool suppression, Tone tone,
-            [MarshalAs(UnmanagedType.I1)] bool echo, [MarshalAs(UnmanagedType.I1)] bool reverb);
+        internal static extern bool Preview(float* input, float* output, nuint count, uint suppression,
+            Tone tone, uint echo, uint reverb);
     }
 }
 

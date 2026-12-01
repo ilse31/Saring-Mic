@@ -40,7 +40,7 @@ paket. Jika kamu memakai kode sumber, ikuti
 1. Hubungkan mikrofon atau headset. Buka `Saring Mic.exe`, klik **Segarkan** jika
    daftar perangkat belum diperbarui, lalu pilih perangkat fisik di
    **Mikrofon sumber**.
-2. Aktifkan **Penyaring bising** dan klik **Mulai**. Status akan berubah menjadi
+2. Biarkan **Penyaring bising** di **100%** untuk pengujian awal, lalu klik **Mulai**. Status akan berubah menjadi
    **Mikrofon virtual aktif**.
 3. Pilih **CABLE Output (VB-Audio Virtual Cable)** sebagai **Microphone** di
    pengaturan audio Zoom atau Discord, atau sebagai perangkat **Audio Input
@@ -119,11 +119,11 @@ DYLD_LIBRARY_PATH="$PWD/.build/windows-audio-smoke" \
    Jika membangun dari kode sumber, app tersedia di `.build`.
    Dari ikon mikrofon di menu bar,
    pilih **Buka Pengaturan…** untuk membuka jendela. Pilih **Mikrofon sumber**,
-   aktifkan **Penyaring bising**, lalu klik **Mulai**. Izinkan akses mikrofon
+   atur **Penyaring bising**, lalu klik **Mulai**. Izinkan akses mikrofon
    ketika macOS menanyakannya.
 
-3. Di Zoom, Discord, atau OBS, pilih **BlackHole 2ch** sebagai mikrofon. Sakelar
-   **Penyaring bising** bisa diubah saat aplikasi berjalan untuk membandingkan suara.
+3. Di Zoom, Discord, atau OBS, pilih **BlackHole 2ch** sebagai mikrofon.
+   Persentase efek bisa diubah saat aplikasi berjalan untuk membandingkan suara.
    Klik **Berhenti** untuk menghentikan pengambilan audio.
 
 Saring Mic tampil di menu bar tanpa ikon Dock. Menutup jendela pengaturan
@@ -140,12 +140,20 @@ Jika Gatekeeper menahan paket dari GitHub Releases, verifikasi ZIP dengan
 `SHA256SUMS.txt`, lalu ikuti petunjuk Apple untuk membuka aplikasi dari sumber
 yang kamu percayai. [Panduan Apple](https://support.apple.com/en-us/102445)
 
-## Build dan uji
+## Efek dan Tes Suara
+
+**Penyaring bising**, **Echo ringan**, dan **Reverb** bisa diatur secara terpisah
+dari **0%** hingga **100%**. Nilai awalnya masing-masing **100%, 0%, dan 0%**.
+Untuk setiap efek, 0% mematikannya dan 100% memakai kekuatan penuh yang sama
+dengan pengaturan aktif di versi sebelumnya.
 
 Untuk memeriksa suara langsung di aplikasi, pilih mikrofon lalu klik **Tes Suara**
 sebelum mengaktifkan output virtual. Klik **Mulai Rekam**, bicara atau bernyanyi hingga lima detik,
 lalu gunakan **Putar Asli** dan **Putar dengan Efek** untuk membandingkan rekaman
-yang sama. Ubah pengaturan dan putar lagi untuk mencoba kombinasi lain.
+yang sama. Ubah persentasenya lalu klik **Putar dengan Efek** lagi untuk
+memproses ulang rekaman yang sama. Untuk mengecek suara kipas, rekam beberapa
+detik saat kipas menyala dan bandingkan **Putar Asli** dengan penyaring **100%**
+serta Echo dan Reverb di **0%**.
 
 - **Studio** mengurangi gemuruh dan frekuensi yang membuat suara terdengar tebal,
   memperjelas artikulasi, dan meratakan volume. Saat Studio aktif, gunakan
@@ -155,13 +163,15 @@ yang sama. Ubah pengaturan dan putar lagi untuk mencoba kombinasi lain.
   dengan high-pass 90 Hz untuk meredam gemuruh, potongan 2,5 dB di 280 Hz untuk
   mengurangi suara mendem, dan tambahan 2,5 dB di 2,8 kHz untuk memperjelas vokal.
   Kompresi ringan meratakan bagian yang keras. Saat dipilih, preset menyalakan
-  **Echo ringan** dan **Reverb**, serta mematikan **Penyaring bising**. Ketiga
-  sakelar bisa diatur secara terpisah setelahnya.
-- **Echo ringan** menambahkan satu pantulan pendek. Sakelar ini terpisah dari Studio.
-- **Reverb** menambahkan gema ruangan yang memudar. Sakelar ini bisa diubah saat output virtual aktif.
+  **Echo ringan** dan **Reverb** ke **100%**, serta mengatur **Penyaring bising**
+  ke **0%**. Ketiga persentase bisa diubah lagi setelah memilih preset.
+- **Echo ringan** mengatur volume satu pantulan pendek.
+- **Reverb** mengatur volume gema ruangan yang memudar.
 
 Pengaturan di Tes Suara juga dipakai ketika output BlackHole aktif. Tes ini bisa
 dipakai tanpa BlackHole. Rekaman hilang saat panel ditutup.
+
+## Build dan uji
 
 Gunakan macOS dengan Xcode atau Command Line Tools. Target build adalah macOS 13
 ke atas. Build pertama mengunduh rilis RNNoise 0.2 dari Xiph, memverifikasi

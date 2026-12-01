@@ -9,10 +9,10 @@ struct AudioError: LocalizedError {
 }
 
 struct AudioSettings: Equatable {
-    var suppression = true
+    var suppression: UInt32 = 100
     var tone = AudioToneClean
-    var echo = false
-    var reverb = false
+    var echo: UInt32 = 0
+    var reverb: UInt32 = 0
 }
 
 final class Pipeline {

@@ -20,8 +20,10 @@ enum {
     diffuserCount = 2,
     longestDiffuser = 337,
     toneMask = 3,
-    echoEnabled = 4,
-    reverbEnabled = 8,
+    echoShift = 2,
+    reverbShift = 9,
+    levelMask = 127,
+    maxPercent = 100,
 };
 
 typedef struct {
@@ -67,7 +69,7 @@ typedef struct {
 
 struct AudioPipeline {
     DenoiseState *denoiser;
-    _Atomic bool suppression;
+    _Atomic unsigned suppression;
     _Atomic unsigned effects;
     VoiceEffects voice;
     float input[frameSize];
@@ -75,7 +77,7 @@ struct AudioPipeline {
     float filtered[frameSize];
     size_t inputCount;
     size_t delayIndex;
-    bool lastSuppression;
+    float lastSuppression;
     float ring[ringSize];
     _Atomic uint64_t readHead;
     _Atomic uint64_t writeHead;
@@ -94,9 +96,9 @@ AudioPipeline *audio_pipeline_create(void) {
     }
     atomic_init(&pipeline->readHead, 0);
     atomic_init(&pipeline->writeHead, 0);
-    atomic_init(&pipeline->suppression, true);
+    atomic_init(&pipeline->suppression, maxPercent);
     atomic_init(&pipeline->effects, 0);
-    pipeline->lastSuppression = true;
+    pipeline->lastSuppression = 1;
     return pipeline;
 }
 
@@ -105,17 +107,21 @@ void audio_pipeline_destroy(AudioPipeline *pipeline) {
     free(pipeline);
 }
 
-void audio_pipeline_set_suppression(AudioPipeline *pipeline, bool enabled) {
-    atomic_store_explicit(&pipeline->suppression, enabled, memory_order_relaxed);
+static unsigned clamp_percent(unsigned percent) {
+    return percent > maxPercent ? maxPercent : percent;
+}
+
+void audio_pipeline_set_suppression(AudioPipeline *pipeline, unsigned percent) {
+    atomic_store_explicit(&pipeline->suppression, clamp_percent(percent), memory_order_relaxed);
 }
 
 static float clip_sample(float sample) {
     return isfinite(sample) ? fminf(1, fmaxf(-1, sample)) : 0;
 }
 
-void audio_pipeline_set_effects(AudioPipeline *pipeline, AudioTone tone, bool echo, bool reverb) {
-    unsigned effects = (unsigned)tone | (echo ? echoEnabled : 0) |
-                       (reverb ? reverbEnabled : 0);
+void audio_pipeline_set_effects(AudioPipeline *pipeline, AudioTone tone, unsigned echo, unsigned reverb) {
+    unsigned effects = ((unsigned)tone & toneMask) | (clamp_percent(echo) << echoShift) |
+                       (clamp_percent(reverb) << reverbShift);
     atomic_store_explicit(&pipeline->effects, effects, memory_order_relaxed);
 }
 
@@ -171,12 +177,12 @@ static float process_tone(ToneState *state, float sample, const ToneProfile *pro
     return polished;
 }
 
-static float fade_mix(float mix, bool enabled) {
+static float fade_mix(float mix, float target) {
     const float step = 1.0f / (2 * frameSize);
-    return mix + fmaxf(-step, fminf(step, (enabled ? 1.0f : 0.0f) - mix));
+    return mix + fmaxf(-step, fminf(step, target - mix));
 }
 
-static float process_voice(VoiceEffects *voice, float sample, AudioTone tone, bool echo, bool reverb) {
+static float process_voice(VoiceEffects *voice, float sample, AudioTone tone, float echo, float reverb) {
     // Peaking coefficients at 48 kHz: https://www.w3.org/TR/audio-eq-cookbook/
     // Studio: 85 Hz high-pass, -4.5 dB at 340 Hz, +5.5 dB at 3 kHz.
     static const ToneProfile studio = {
@@ -210,24 +216,28 @@ static float process_voice(VoiceEffects *voice, float sample, AudioTone tone, bo
     return clip_sample(direct + 0.16f * voice->echoMix * delayed + 0.32f * voice->reverbMix * reflected);
 }
 
-size_t audio_preview_output_count(size_t input_count, bool echo, bool reverb) {
+size_t audio_preview_output_count(size_t input_count, unsigned echo, unsigned reverb) {
     if (input_count == 0) return 0;
     return input_count + (reverb ? reverbTail : (echo ? echoDelay : 0));
 }
 
-bool audio_preview_render(const float *input, float *output, size_t count, bool suppression, AudioTone tone, bool echo, bool reverb) {
+bool audio_preview_render(const float *input, float *output, size_t count, unsigned suppression,
+                          AudioTone tone, unsigned echo, unsigned reverb) {
     if (count == 0) return true;
+    float noiseMix = (float)clamp_percent(suppression) / maxPercent;
+    float echoMix = (float)clamp_percent(echo) / maxPercent;
+    float reverbMix = (float)clamp_percent(reverb) / maxPercent;
     VoiceEffects voice = {
         .studioMix = tone == AudioToneStudio ? 1.0f : 0.0f,
         .concertMix = tone == AudioToneConcert ? 1.0f : 0.0f,
-        .echoMix = echo ? 1.0f : 0.0f,
-        .reverbMix = reverb ? 1.0f : 0.0f,
+        .echoMix = echoMix,
+        .reverbMix = reverbMix,
     };
     size_t outputCount = audio_preview_output_count(count, echo, reverb);
     if (!suppression) {
         for (size_t i = 0; i < outputCount; i++) {
             float sample = i < count ? clip_sample(input[i]) : 0;
-            output[i] = process_voice(&voice, sample, tone, echo, reverb);
+            output[i] = process_voice(&voice, sample, tone, echoMix, reverbMix);
         }
         return true;
     }
@@ -245,8 +255,13 @@ bool audio_preview_render(const float *input, float *output, size_t count, bool 
         rnnoise_process_frame(denoiser, filtered, scaled);
         if (frame < delayFrames) continue;
         size_t destination = (frame - delayFrames) * frameSize;
-        for (size_t i = 0; i < frameSize && destination + i < outputCount; i++)
-            output[destination + i] = process_voice(&voice, clip_sample(filtered[i] / sampleScale), tone, echo, reverb);
+        for (size_t i = 0; i < frameSize && destination + i < outputCount; i++) {
+            size_t index = destination + i;
+            float dry = index < count ? clip_sample(input[index]) : 0;
+            float wet = clip_sample(filtered[i] / sampleScale);
+            float sample = wet + (1 - noiseMix) * (dry - wet);
+            output[index] = process_voice(&voice, sample, tone, echoMix, reverbMix);
+        }
     }
 
     rnnoise_destroy(denoiser);
@@ -255,8 +270,11 @@ bool audio_preview_render(const float *input, float *output, size_t count, bool 
 
 static void publish_frame(AudioPipeline *pipeline) {
     rnnoise_process_frame(pipeline->denoiser, pipeline->filtered, pipeline->input);
-    bool enabled = atomic_load_explicit(&pipeline->suppression, memory_order_relaxed);
+    float noiseMix = (float)atomic_load_explicit(&pipeline->suppression, memory_order_relaxed) / maxPercent;
     unsigned effects = atomic_load_explicit(&pipeline->effects, memory_order_relaxed);
+    AudioTone tone = (AudioTone)(effects & toneMask);
+    float echoMix = (float)((effects >> echoShift) & levelMask) / maxPercent;
+    float reverbMix = (float)(effects >> reverbShift) / maxPercent;
     uint64_t readHead = atomic_load_explicit(&pipeline->readHead, memory_order_acquire);
     uint64_t writeHead = atomic_load_explicit(&pipeline->writeHead, memory_order_relaxed);
     // RNNoise 0.2 has two frames of lookahead and overlap delay.
@@ -266,13 +284,12 @@ static void publish_frame(AudioPipeline *pipeline) {
     for (size_t i = 0; i < frameSize; i++) {
         float dry = dryFrame[i];
         float wet = clip_sample(pipeline->filtered[i] / sampleScale);
-        float mix = enabled ? 1 : 0;
-        if (enabled != pipeline->lastSuppression) {
+        float mix = noiseMix;
+        if (noiseMix != pipeline->lastSuppression) {
             float progress = (float)(i + 1) / frameSize;
-            mix = enabled ? progress : 1 - progress;
+            mix = pipeline->lastSuppression + progress * (noiseMix - pipeline->lastSuppression);
         }
-        float sample = process_voice(&pipeline->voice, dry + mix * (wet - dry),
-                                     (AudioTone)(effects & toneMask), effects & echoEnabled, effects & reverbEnabled);
+        float sample = process_voice(&pipeline->voice, dry + mix * (wet - dry), tone, echoMix, reverbMix);
         if (spaceAvailable)
             pipeline->ring[(writeHead + i) % ringSize] = sample;
         dryFrame[i] = pipeline->input[i] / sampleScale;
@@ -280,7 +297,7 @@ static void publish_frame(AudioPipeline *pipeline) {
     if (spaceAvailable)
         atomic_store_explicit(&pipeline->writeHead, writeHead + frameSize, memory_order_release);
     pipeline->delayIndex = (pipeline->delayIndex + 1) % delayFrames;
-    pipeline->lastSuppression = enabled;
+    pipeline->lastSuppression = noiseMix;
 }
 
 void audio_pipeline_capture(AudioPipeline *pipeline, const float *samples, size_t count) {

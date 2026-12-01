@@ -5,7 +5,7 @@ struct CaptureTest {
     static func main() throws {
         for rate in [16_000.0, 44_100.0, 48_000.0] {
             let pipeline = try Pipeline()
-            audio_pipeline_set_suppression(pipeline.pointer, false)
+            audio_pipeline_set_suppression(pipeline.pointer, 0)
             let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)!
             let frameCount = Int(rate / 20)
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frameCount))!

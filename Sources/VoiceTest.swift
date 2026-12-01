@@ -1,38 +1,6 @@
 import AVFoundation
 import SwiftUI
 
-private final class VoiceRecording {
-    let buffer: AVAudioPCMBuffer
-    private let lock = NSLock()
-    private var sealed = false
-
-    init() throws {
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 5 * 48_000) else {
-            throw AudioError("Buffer tes suara tidak tersedia.")
-        }
-        self.buffer = buffer
-    }
-
-    func append(_ samples: UnsafePointer<Float>, count: Int) {
-        lock.withLock {
-            guard !sealed, let destination = buffer.floatChannelData?[0] else { return }
-            let offset = Int(buffer.frameLength)
-            let length = min(count, Int(buffer.frameCapacity) - offset)
-            destination.advanced(by: offset).update(from: samples, count: length)
-            buffer.frameLength += AVAudioFrameCount(length)
-        }
-    }
-
-    func finish() throws -> AVAudioPCMBuffer {
-        lock.withLock { sealed = true }
-        guard buffer.frameLength > 0 else {
-            throw AudioError("Belum ada audio terekam. Coba rekam lebih lama.")
-        }
-        return buffer
-    }
-}
-
 @MainActor
 private final class VoiceTestModel: ObservableObject {
     enum Version {
@@ -47,7 +15,6 @@ private final class VoiceTestModel: ObservableObject {
     @Published private(set) var original: AVAudioPCMBuffer?
     @Published private(set) var error: String?
 
-    private var input: MicrophoneInput?
     private var storage: VoiceRecording?
     private var playback: AVAudioEngine?
     private var player: AVAudioPlayerNode?
@@ -61,17 +28,17 @@ private final class VoiceTestModel: ObservableObject {
         recordingTask = Task {
             let allowed = await AVCaptureDevice.requestAccess(for: .audio)
             guard !Task.isCancelled else { return }
-            preparing = false
             guard allowed else {
+                preparing = false
                 error = "Aktifkan izin Saring Mic di Pengaturan Sistem → Privasi & Keamanan → Mikrofon."
                 return
             }
             do {
-                let storage = try VoiceRecording()
-                let input = MicrophoneInput()
-                try input.start(device: device, consume: storage.append)
+                let storage = try VoiceRecording(device: device)
                 self.storage = storage
-                self.input = input
+                try await storage.start()
+                guard !Task.isCancelled else { return }
+                preparing = false
                 original = nil
                 recording = true
                 try await Task.sleep(for: .seconds(5))
@@ -79,6 +46,10 @@ private final class VoiceTestModel: ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
+                guard !Task.isCancelled else { return }
+                storage?.stop()
+                storage = nil
+                preparing = false
                 self.error = error.localizedDescription
             }
         }
@@ -87,8 +58,6 @@ private final class VoiceTestModel: ObservableObject {
     func finishRecording() {
         guard let storage else { return }
         recordingTask?.cancel()
-        input?.stop()
-        input = nil
         self.storage = nil
         recording = false
 
@@ -163,8 +132,7 @@ private final class VoiceTestModel: ObservableObject {
     func close() {
         recordingTask?.cancel()
         preparing = false
-        input?.stop()
-        input = nil
+        storage?.stop()
         storage = nil
         recording = false
         stopPlayback()

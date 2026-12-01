@@ -4,6 +4,7 @@ import Foundation
 
 struct AudioDevice: Identifiable {
     let id: AudioDeviceID
+    let uid: String?
     let name: String
     let hasVirtualOutput: Bool
     let isVirtualCable: Bool
@@ -26,6 +27,7 @@ struct AudioDevice: Identifiable {
             let isCable = uid == "BlackHole2ch_UID" || name == "BlackHole 2ch"
             return AudioDevice(
                 id: id,
+                uid: uid,
                 name: name,
                 hasVirtualOutput: isCable && hasStreams(id, kAudioDevicePropertyScopeOutput),
                 isVirtualCable: isCable,

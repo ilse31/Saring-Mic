@@ -20,6 +20,8 @@
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
+    <key>LSUIElement</key>
+    <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>Saring Mic memproses suara dari mikrofon pilihanmu secara lokal dan meneruskannya ke BlackHole 2ch.</string>
 </dict>

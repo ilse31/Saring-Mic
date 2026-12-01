@@ -50,6 +50,9 @@ fi
 
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Sources/Info.plist "$app/Contents/Info.plist"
+if [[ -n "${SARING_MIC_VERSION:-}" ]]; then
+    plutil -replace CFBundleShortVersionString -string "$SARING_MIC_VERSION" "$app/Contents/Info.plist"
+fi
 cp "$rnnoise/COPYING" "$app/Contents/Resources/RNNoise-LICENSE.txt"
 iconset="$build/AppIcon.iconset"
 mkdir -p "$iconset"

@@ -6,7 +6,7 @@ private final class VoiceTestModel: ObservableObject {
     enum Version {
         case original
         case processed
-        case withoutStudio
+        case withoutTone
     }
 
     @Published private(set) var preparing = false
@@ -75,7 +75,7 @@ private final class VoiceTestModel: ObservableObject {
         let buffer: AVAudioPCMBuffer
         do {
             var playbackSettings = settings
-            if version == .withoutStudio { playbackSettings.studio = false }
+            if version == .withoutTone { playbackSettings.tone = AudioToneClean }
             buffer = version == .original ? original : try render(original, settings: playbackSettings)
         } catch {
             self.error = error.localizedDescription
@@ -108,12 +108,12 @@ private final class VoiceTestModel: ObservableObject {
 
     private func render(_ original: AVAudioPCMBuffer, settings: AudioSettings) throws -> AVAudioPCMBuffer {
         let count = Int(original.frameLength)
-        let frames = AVAudioFrameCount(audio_preview_output_count(count, settings.echo))
+        let frames = AVAudioFrameCount(audio_preview_output_count(count, settings.echo, settings.reverb))
         guard let output = AVAudioPCMBuffer(pcmFormat: original.format, frameCapacity: frames),
               let inputSamples = original.floatChannelData?[0],
               let outputSamples = output.floatChannelData?[0],
               audio_preview_render(inputSamples, outputSamples, count,
-                                   settings.suppression, settings.studio, settings.echo) else {
+                                   settings.suppression, settings.tone, settings.echo, settings.reverb) else {
             throw AudioError("Efek audio gagal memproses rekaman.")
         }
         output.frameLength = frames
@@ -192,14 +192,14 @@ struct VoiceTestView: View {
                 }
             }
 
-            if settings.studio {
+            if settings.tone != AudioToneClean {
                 Button {
-                    model.play(.withoutStudio, settings: settings)
+                    model.play(.withoutTone, settings: settings)
                 } label: {
-                    Label("Putar Tanpa Studio", systemImage: "play.fill")
+                    Label(settings.tone == AudioToneStudio ? "Putar Tanpa Studio" : "Putar Tanpa EQ dan Kompresi", systemImage: "play.fill")
                 }
                 .disabled(model.original == nil || model.recording || model.preparing)
-                .help("Bandingkan Studio dengan pengaturan noise cancellation dan Echo yang sama.")
+                .help("Bandingkan Studio dengan pengaturan penyaring bising, Echo, dan Reverb yang sama.")
             }
 
             if let error = model.error {

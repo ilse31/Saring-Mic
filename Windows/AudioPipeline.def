@@ -1,0 +1,9 @@
+EXPORTS
+    audio_pipeline_create
+    audio_pipeline_destroy
+    audio_pipeline_set_suppression
+    audio_pipeline_set_effects
+    audio_pipeline_capture
+    audio_pipeline_render
+    audio_preview_output_count
+    audio_preview_render

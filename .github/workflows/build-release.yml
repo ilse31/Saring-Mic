@@ -1,0 +1,158 @@
+name: Build and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x64, runner: macos-15-intel }
+    env:
+      PACKAGE: Saring-Mic-macOS-${{ matrix.arch }}.zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run audio tests
+        run: ./build.sh --test
+      - name: Build and package app
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            export SARING_MIC_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          ./build.sh
+          app=".build/Saring Mic.app"
+          codesign --verify --strict "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" ".build/$PACKAGE"
+          unzip -tq ".build/$PACKAGE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.PACKAGE }}
+          path: .build/${{ env.PACKAGE }}
+          compression-level: 0
+          if-no-files-found: error
+
+  windows:
+    name: Windows (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+            zig_arch: x86_64
+            zig_sha256: 3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c
+          - arch: arm64
+            runner: windows-11-arm
+            zig_arch: aarch64
+            zig_sha256: b926465f8872bf983422257cd9ec248bb2b270996fbe8d57872cca13b56fc370
+    env:
+      ARCH: ${{ matrix.arch }}
+      PACKAGE: Saring-Mic-Windows-${{ matrix.arch }}.zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: '10.0.x'
+          architecture: ${{ matrix.arch }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.arch }}
+      - name: Install Zig
+        env:
+          ZIG_ARCH: ${{ matrix.zig_arch }}
+          ZIG_SHA256: ${{ matrix.zig_sha256 }}
+        run: |
+          $version = '0.15.2'
+          $distribution = "zig-${env:ZIG_ARCH}-windows-$version"
+          $zip = Join-Path $env:RUNNER_TEMP "$distribution.zip"
+          Invoke-WebRequest "https://ziglang.org/download/$version/$distribution.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:ZIG_SHA256) {
+            throw 'Zig checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $env:RUNNER_TEMP
+          Join-Path $env:RUNNER_TEMP $distribution | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Build application
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $env:Version = $env:GITHUB_REF_NAME.Substring(1)
+          }
+          python Windows/build.py --arch $env:ARCH
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test Windows audio interop
+        run: |
+          $smoke = Join-Path $env:RUNNER_TEMP 'audio-smoke'
+          dotnet build Tests/WindowsAudioSmoke -c Release -o $smoke -p:NoWarn=CA1416
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item ".build/win-${env:ARCH}/SaringMicAudio.dll" $smoke
+          dotnet (Join-Path $smoke 'WindowsAudioSmoke.dll')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package application
+        run: |
+          $output = ".build/win-$env:ARCH"
+          Get-ChildItem -LiteralPath $output -Filter '*.pdb' | Remove-Item
+          Compress-Archive -Path "$output/*" -DestinationPath ".build/$env:PACKAGE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.PACKAGE }}
+          path: .build/${{ env.PACKAGE }}
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: Saring-Mic-*.zip
+          path: dist
+          merge-multiple: true
+      - name: Verify and publish packages
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          files=(
+            Saring-Mic-macOS-arm64.zip
+            Saring-Mic-macOS-x64.zip
+            Saring-Mic-Windows-arm64.zip
+            Saring-Mic-Windows-x64.zip
+          )
+          for file in "${files[@]}"; do
+            unzip -tq "$file"
+          done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt \
+            --verify-tag --title "Saring Mic $GITHUB_REF_NAME" --generate-notes \
+            --notes "Panduan instalasi: https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/README.md"

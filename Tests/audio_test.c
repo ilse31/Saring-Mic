@@ -75,7 +75,7 @@ static void check_voice_preview(void) {
     }
     output[count - 1] = NAN;
     output[count] = 123;
-    require(audio_preview_render(input, output, count, true, false, false), "Preview filtering failed");
+    require(audio_preview_render(input, output, count, true, AudioToneClean, false, false), "Preview filtering failed");
     require(isfinite(output[count - 1]) && output[count] == 123, "Preview should preserve the exact sample count");
     double rawEnergy = 0, filteredEnergy = 0;
     for (size_t i = 48000; i < count; i++) {
@@ -89,12 +89,12 @@ static void check_voice_preview(void) {
 
 static void check_recording_effects(void) {
     float impulse[] = {0.5f};
-    size_t count = audio_preview_output_count(1, true);
+    size_t count = audio_preview_output_count(1, true, false);
     require(count == 5281, "Echo preview should keep an extra 110 ms of audio");
     float *output = calloc(count + 1, sizeof(*output));
     require(output != NULL, "Could not allocate echo test samples");
     output[count] = 123;
-    require(audio_preview_render(impulse, output, 1, false, false, true), "Echo preview failed");
+    require(audio_preview_render(impulse, output, 1, false, AudioToneClean, true, false), "Echo preview failed");
     require(output[0] == impulse[0], "Echo should preserve the direct signal");
     require(output[1] == 0 && output[5279] == 0 && output[5280] > 0.05f &&
             output[count] == 123, "Echo should add one quiet, delayed repeat");
@@ -105,7 +105,7 @@ static void check_recording_effects(void) {
     double originalEnergy = 0, studioEnergy = 0;
     for (size_t i = 0; i < sampleCount; i++)
         input[i] = 0.8f * sinf((float)i * 0.13089969f);
-    require(audio_preview_render(input, studio, sampleCount, false, true, false), "Studio preview failed");
+    require(audio_preview_render(input, studio, sampleCount, false, AudioToneStudio, false, false), "Studio preview failed");
     for (size_t i = sampleCount / 2; i < sampleCount; i++) {
         originalEnergy += input[i] * input[i];
         studioEnergy += studio[i] * studio[i];
@@ -116,19 +116,72 @@ static void check_recording_effects(void) {
 
     for (size_t i = 0; i < sampleCount; i++)
         input[i] = 0.025f * sinf((float)i * 0.39269908f);
-    require(audio_preview_render(input, studio, sampleCount, false, true, false), "Studio EQ preview failed");
+    require(audio_preview_render(input, studio, sampleCount, false, AudioToneStudio, false, false), "Studio EQ preview failed");
     require(fabsf(studio[5204]) > 1.75f * fabsf(input[5204]),
             "Studio should make quiet speech presence audibly stronger");
 
     originalEnergy = studioEnergy = 0;
     for (size_t i = 0; i < sampleCount; i++)
         input[i] = 0.025f * sinf((float)i * 0.044505896f);
-    require(audio_preview_render(input, studio, sampleCount, false, true, false), "Studio low-mid EQ failed");
+    require(audio_preview_render(input, studio, sampleCount, false, AudioToneStudio, false, false), "Studio low-mid EQ failed");
     for (size_t i = sampleCount / 2; i < sampleCount; i++) {
         originalEnergy += input[i] * input[i];
         studioEnergy += studio[i] * studio[i];
     }
     require(studioEnergy < originalEnergy * 0.9, "Studio should cut low-mid buildup after makeup gain");
+}
+
+static void check_concert_tone(void) {
+    enum { count = 9600 };
+    const float frequencies[] = {45, 280, 2800, 2800};
+    const float amplitudes[] = {0.025f, 0.025f, 0.025f, 0.8f};
+    const double minRatios[] = {0.1, 0.45, 1.5, 0.2};
+    const double maxRatios[] = {0.4, 0.8, 2.5, 0.8};
+    float input[count], output[count];
+
+    for (size_t band = 0; band < sizeof(frequencies) / sizeof(frequencies[0]); band++) {
+        for (size_t i = 0; i < count; i++)
+            input[i] = amplitudes[band] * sinf(6.283185307f * frequencies[band] * i / 48000);
+        require(audio_preview_render(input, output, count, false, AudioToneConcert, false, false),
+                "Concert tone preview failed");
+
+        double dry = 0, processed = 0;
+        for (size_t i = count / 2; i < count; i++) {
+            require(isfinite(output[i]) && fabsf(output[i]) < 1, "Concert tone should keep headroom");
+            dry += input[i] * input[i];
+            processed += output[i] * output[i];
+        }
+        double ratio = processed / dry;
+        require(ratio >= minRatios[band] && ratio <= maxRatios[band],
+                "Concert tone should reduce rumble and low mids, lift presence and compress loud notes");
+    }
+}
+
+static void check_live_concert_tone(void) {
+    AudioPipeline *pipe = audio_pipeline_create();
+    require(pipe != NULL, "Could not initialize live concert tone");
+    audio_pipeline_set_suppression(pipe, false);
+
+    double energy[3] = {0};
+    for (size_t frame = 0; frame < 60; frame++) {
+        float input[480], left[480], right[480];
+        if (frame == 20) audio_pipeline_set_effects(pipe, AudioToneConcert, false, false);
+        if (frame == 40) audio_pipeline_set_effects(pipe, AudioToneClean, false, false);
+        for (size_t i = 0; i < 480; i++)
+            input[i] = 0.025f * sinf(6.283185307f * 2800 * i / 48000);
+        audio_pipeline_capture(pipe, input, 480);
+        audio_pipeline_render(pipe, left, right, 480);
+        if (frame % 20 >= 10) {
+            for (size_t i = 0; i < 480; i++) {
+                require(left[i] == right[i], "Live concert tone should preserve dual mono");
+                energy[frame / 20] += left[i] * left[i];
+            }
+        }
+    }
+    require(energy[0] > 0 && energy[1] > 1.5 * energy[0] &&
+            fabs(energy[2] - energy[0]) < 0.05 * energy[0],
+            "Live concert tone should boost presence and return to clean when switched off");
+    audio_pipeline_destroy(pipe);
 }
 
 static void check_live_echo(void) {
@@ -141,8 +194,8 @@ static void check_live_echo(void) {
     for (size_t frame = 0; frame < 63; frame++) {
         float input[480] = {0};
         float left[480], right[480];
-        if (frame == 12) audio_pipeline_set_effects(pipe, false, true);
-        if (frame == 35) audio_pipeline_set_effects(pipe, false, false);
+        if (frame == 12) audio_pipeline_set_effects(pipe, AudioToneClean, true, false);
+        if (frame == 35) audio_pipeline_set_effects(pipe, AudioToneClean, false, false);
         if (frame == 20 || frame == 40) input[240] = 0.5f;
         audio_pipeline_capture(pipe, input, 480);
         audio_pipeline_render(pipe, left, right, 480);
@@ -166,11 +219,63 @@ static void check_live_echo(void) {
     audio_pipeline_destroy(pipe);
 }
 
+static void check_reverb_preview(void) {
+    enum { count = 48000 };
+    float impulse[] = {0.5f};
+    float output[count + 2];
+    require(audio_preview_output_count(0, true, true) == 0, "Empty preview should have no tail");
+    require(audio_preview_output_count(1, true, true) == count + 1,
+            "Reverb preview should have room for a decaying tail");
+    output[count + 1] = 123;
+    require(audio_preview_render(impulse, output, 1, false, AudioToneClean, false, true), "Reverb preview failed");
+    require(output[0] == impulse[0] && output[count + 1] == 123,
+            "Reverb should preserve the direct impulse and respect output length");
+    double early = 0, late = 0;
+    for (size_t i = 1; i <= count; i++) {
+        require(isfinite(output[i]) && fabsf(output[i]) <= 1, "Reverb output must stay within range");
+        if (i < 4800) early += output[i] * output[i];
+        if (i >= 4800 && i < 9600) late += output[i] * output[i];
+    }
+    require(early > 0.00001 && late > 0.00000001 && late < early,
+            "Reverb should add a decaying tail across successive time windows");
+    require(fabsf(output[count]) < 0.0001, "Reverb should be quiet by the end of preview");
+}
+
+static void check_live_reverb(void) {
+    AudioPipeline *pipe = audio_pipeline_create();
+    require(pipe != NULL, "Could not initialize live reverb");
+    audio_pipeline_set_suppression(pipe, false);
+
+    float wetPeak = 0, bypassPeak = 0;
+    for (size_t frame = 0; frame < 85; frame++) {
+        float input[480] = {0}, left[480], right[480];
+        if (frame == 12) audio_pipeline_set_effects(pipe, AudioToneClean, false, true);
+        if (frame == 45) audio_pipeline_set_effects(pipe, AudioToneClean, false, false);
+        if (frame == 20 || frame == 60) input[240] = 0.5f;
+        audio_pipeline_capture(pipe, input, 480);
+        audio_pipeline_render(pipe, left, right, 480);
+        for (size_t i = 0; i < 480; i++) {
+            if (frame >= 29 && frame < 45) {
+                require(left[i] == right[i], "Live reverb should preserve dual mono");
+                wetPeak = fmaxf(wetPeak, fabsf(left[i]));
+            }
+            if (frame >= 69) bypassPeak = fmaxf(bypassPeak, fabsf(left[i]));
+        }
+    }
+    require(wetPeak > 0.005f && wetPeak < 0.2f, "Live reverb should add a quiet tail");
+    require(bypassPeak == 0, "Turning reverb off should remove its tail");
+    audio_pipeline_destroy(pipe);
+}
+
 int main(void) {
     check_bypass();
     check_noise_suppression();
     check_voice_preview();
     check_recording_effects();
+    check_concert_tone();
+    check_live_concert_tone();
     check_live_echo();
+    check_reverb_preview();
+    check_live_reverb();
     puts("Audio pipeline checks passed.");
 }

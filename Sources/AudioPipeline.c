@@ -14,8 +14,14 @@ enum {
     targetBuffer = 1440,
     maxBuffer = 5760,
     echoDelay = 5280,
-    studioEnabled = 1,
-    echoEnabled = 2,
+    reverbTail = 48000,
+    combCount = 4,
+    longestComb = 2113,
+    diffuserCount = 2,
+    longestDiffuser = 337,
+    toneMask = 3,
+    echoEnabled = 4,
+    reverbEnabled = 8,
 };
 
 typedef struct {
@@ -24,12 +30,37 @@ typedef struct {
 } Biquad;
 
 typedef struct {
+    float combs[combCount][longestComb];
+    float damped[combCount];
+    size_t combHeads[combCount];
+    float diffusers[diffuserCount][longestDiffuser];
+    size_t diffuserHeads[diffuserCount];
+} Reverb;
+
+typedef struct {
     float bass;
     Biquad lowMid;
     Biquad presence;
     float envelope;
+} ToneState;
+
+typedef struct {
+    float highPass;
+    float lowMid[4];
+    float presence[4];
+    float threshold;
+    float slope;
+    float makeup;
+} ToneProfile;
+
+typedef struct {
+    ToneState studio;
+    ToneState concert;
     float studioMix;
+    float concertMix;
     float echoMix;
+    float reverbMix;
+    Reverb reverb;
     float delay[echoDelay];
     size_t delayIndex;
 } VoiceEffects;
@@ -82,58 +113,121 @@ static float clip_sample(float sample) {
     return isfinite(sample) ? fminf(1, fmaxf(-1, sample)) : 0;
 }
 
-void audio_pipeline_set_effects(AudioPipeline *pipeline, bool studio, bool echo) {
-    unsigned effects = (studio ? studioEnabled : 0) | (echo ? echoEnabled : 0);
+void audio_pipeline_set_effects(AudioPipeline *pipeline, AudioTone tone, bool echo, bool reverb) {
+    unsigned effects = (unsigned)tone | (echo ? echoEnabled : 0) |
+                       (reverb ? reverbEnabled : 0);
     atomic_store_explicit(&pipeline->effects, effects, memory_order_relaxed);
 }
 
-static float peaking_eq(Biquad *state, float input, float b0, float b1, float b2, float a2) {
-    float output = b0 * input + state->z1;
-    state->z1 = b1 * (input - output) + state->z2;
-    state->z2 = b2 * input - a2 * output;
+static float peaking_eq(Biquad *state, float input, const float c[4]) {
+    float output = c[0] * input + state->z1;
+    state->z1 = c[1] * (input - output) + state->z2;
+    state->z2 = c[2] * input - c[3] * output;
     return output;
 }
 
-static float process_voice(VoiceEffects *voice, float sample, bool studio, bool echo) {
-    const float fade = 1.0f / (2 * frameSize);
-    voice->studioMix += fmaxf(-fade, fminf(fade, (studio ? 1.0f : 0.0f) - voice->studioMix));
-    voice->echoMix += fmaxf(-fade, fminf(fade, (echo ? 1.0f : 0.0f) - voice->echoMix));
+static float process_reverb(Reverb *reverb, float sample) {
+    // Uneven delays prevent the reflections from lining up at 48 kHz.
+    static const size_t combLengths[combCount] = {1559, 1747, 1999, longestComb};
+    static const size_t diffuserLengths[diffuserCount] = {241, longestDiffuser};
+    float wet = 0;
+    for (size_t i = 0; i < combCount; i++) {
+        size_t head = reverb->combHeads[i];
+        float delayed = reverb->combs[i][head];
+        float damped = 0.7f * delayed + 0.3f * reverb->damped[i];
+        reverb->damped[i] = damped;
+        reverb->combs[i][head] = sample + 0.7f * damped;
+        reverb->combHeads[i] = head + 1 == combLengths[i] ? 0 : head + 1;
+        wet += delayed;
+    }
 
-    // At 48 kHz: 85 Hz high-pass, -4.5 dB at 340 Hz, +5.5 dB at 3 kHz.
-    // Peaking coefficients: https://www.w3.org/TR/audio-eq-cookbook/
-    voice->bass += 0.0111f * (sample - voice->bass);
-    float cleaned = peaking_eq(&voice->lowMid, sample - voice->bass,
-                               0.986738673f, -1.932489227f, 0.947666048f, 0.934404720f);
-    float equalized = peaking_eq(&voice->presence, cleaned,
-                                 1.131139035f, -1.573540097f, 0.572048493f, 0.703187528f);
+    // All-pass stages diffuse the reflections while keeping their overall level.
+    wet /= combCount;
+    for (size_t i = 0; i < diffuserCount; i++) {
+        size_t head = reverb->diffuserHeads[i];
+        float delayed = reverb->diffusers[i][head];
+        float input = wet + 0.5f * delayed;
+        reverb->diffusers[i][head] = input;
+        reverb->diffuserHeads[i] = head + 1 == diffuserLengths[i] ? 0 : head + 1;
+        wet = delayed - 0.5f * input;
+    }
+    return wet;
+}
+
+static float process_tone(ToneState *state, float sample, const ToneProfile *profile) {
+    state->bass += profile->highPass * (sample - state->bass);
+    float cleaned = peaking_eq(&state->lowMid, sample - state->bass, profile->lowMid);
+    float equalized = peaking_eq(&state->presence, cleaned, profile->presence);
     float level = fabsf(equalized);
-    float speed = level > voice->envelope ? 0.007f : 0.00018f;
-    voice->envelope += speed * (level - voice->envelope);
-    float gain = voice->envelope > 0.10f ? 0.34f + 0.066f / voice->envelope : 1.0f;
-    float polished = 1.5f * gain * equalized;
+    float speed = level > state->envelope ? 0.007f : 0.00018f;
+    state->envelope += speed * (level - state->envelope);
+    float gain = 1;
+    if (state->envelope > profile->threshold)
+        gain = profile->slope + (1 - profile->slope) * profile->threshold / state->envelope;
+    float polished = profile->makeup * gain * equalized;
     float excess = fabsf(polished) - 0.80f;
     if (excess > 0)
         polished = copysignf(0.80f + excess / (1 + excess / 0.18f), polished);
-    float direct = sample + voice->studioMix * (polished - sample);
+    return polished;
+}
 
+static float fade_mix(float mix, bool enabled) {
+    const float step = 1.0f / (2 * frameSize);
+    return mix + fmaxf(-step, fminf(step, (enabled ? 1.0f : 0.0f) - mix));
+}
+
+static float process_voice(VoiceEffects *voice, float sample, AudioTone tone, bool echo, bool reverb) {
+    // Peaking coefficients at 48 kHz: https://www.w3.org/TR/audio-eq-cookbook/
+    // Studio: 85 Hz high-pass, -4.5 dB at 340 Hz, +5.5 dB at 3 kHz.
+    static const ToneProfile studio = {
+        .highPass = 0.0111f,
+        .lowMid = {0.986738673f, -1.932489227f, 0.947666048f, 0.934404720f},
+        .presence = {1.131139035f, -1.573540097f, 0.572048493f, 0.703187528f},
+        .threshold = 0.10f, .slope = 0.34f, .makeup = 1.5f,
+    };
+    // Concert: 90 Hz high-pass, -2.5 dB at 280 Hz, +2.5 dB at 2.8 kHz.
+    static const ToneProfile concert = {
+        .highPass = 0.011711849f,
+        .lowMid = {0.993925698f, -1.950115550f, 0.957500442f, 0.951426140f},
+        .presence = {1.046826860f, -1.605008948f, 0.672370439f, 0.719197299f},
+        .threshold = 0.14f, .slope = 0.48f, .makeup = 1.05f,
+    };
+
+    voice->studioMix = fade_mix(voice->studioMix, tone == AudioToneStudio);
+    voice->concertMix = fade_mix(voice->concertMix, tone == AudioToneConcert);
+    voice->echoMix = fade_mix(voice->echoMix, echo);
+    voice->reverbMix = fade_mix(voice->reverbMix, reverb);
+
+    // Keep both filters warm so a preset change can crossfade without resetting their state.
+    float studioSample = process_tone(&voice->studio, sample, &studio);
+    float concertSample = process_tone(&voice->concert, sample, &concert);
+    float direct = sample + voice->studioMix * (studioSample - sample) +
+                   voice->concertMix * (concertSample - sample);
     float delayed = voice->delay[voice->delayIndex];
     voice->delay[voice->delayIndex] = direct;
     voice->delayIndex = (voice->delayIndex + 1) % echoDelay;
-    return clip_sample(direct + 0.16f * voice->echoMix * delayed);
+    float reflected = process_reverb(&voice->reverb, direct);
+    return clip_sample(direct + 0.16f * voice->echoMix * delayed + 0.32f * voice->reverbMix * reflected);
 }
 
-size_t audio_preview_output_count(size_t input_count, bool echo) {
-    return input_count + (echo && input_count > 0 ? echoDelay : 0);
+size_t audio_preview_output_count(size_t input_count, bool echo, bool reverb) {
+    if (input_count == 0) return 0;
+    return input_count + (reverb ? reverbTail : (echo ? echoDelay : 0));
 }
 
-bool audio_preview_render(const float *input, float *output, size_t count, bool suppression, bool studio, bool echo) {
+bool audio_preview_render(const float *input, float *output, size_t count, bool suppression, AudioTone tone, bool echo, bool reverb) {
     if (count == 0) return true;
-    VoiceEffects voice = {.studioMix = studio ? 1.0f : 0.0f, .echoMix = echo ? 1.0f : 0.0f};
-    size_t outputCount = audio_preview_output_count(count, echo);
+    VoiceEffects voice = {
+        .studioMix = tone == AudioToneStudio ? 1.0f : 0.0f,
+        .concertMix = tone == AudioToneConcert ? 1.0f : 0.0f,
+        .echoMix = echo ? 1.0f : 0.0f,
+        .reverbMix = reverb ? 1.0f : 0.0f,
+    };
+    size_t outputCount = audio_preview_output_count(count, echo, reverb);
     if (!suppression) {
         for (size_t i = 0; i < outputCount; i++) {
             float sample = i < count ? clip_sample(input[i]) : 0;
-            output[i] = process_voice(&voice, sample, studio, echo);
+            output[i] = process_voice(&voice, sample, tone, echo, reverb);
         }
         return true;
     }
@@ -152,7 +246,7 @@ bool audio_preview_render(const float *input, float *output, size_t count, bool 
         if (frame < delayFrames) continue;
         size_t destination = (frame - delayFrames) * frameSize;
         for (size_t i = 0; i < frameSize && destination + i < outputCount; i++)
-            output[destination + i] = process_voice(&voice, clip_sample(filtered[i] / sampleScale), studio, echo);
+            output[destination + i] = process_voice(&voice, clip_sample(filtered[i] / sampleScale), tone, echo, reverb);
     }
 
     rnnoise_destroy(denoiser);
@@ -178,7 +272,7 @@ static void publish_frame(AudioPipeline *pipeline) {
             mix = enabled ? progress : 1 - progress;
         }
         float sample = process_voice(&pipeline->voice, dry + mix * (wet - dry),
-                                     effects & studioEnabled, effects & echoEnabled);
+                                     (AudioTone)(effects & toneMask), effects & echoEnabled, effects & reverbEnabled);
         if (spaceAvailable)
             pipeline->ring[(writeHead + i) % ringSize] = sample;
         dryFrame[i] = pipeline->input[i] / sampleScale;

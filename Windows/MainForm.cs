@@ -1,0 +1,419 @@
+using System.Runtime.InteropServices;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+
+namespace SaringMic;
+
+internal sealed class MainForm : Form
+{
+    private sealed record Endpoint(string Id, string Name);
+
+    private readonly ComboBox microphones = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+    private readonly ComboBox tones = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+    private readonly CheckBox suppression = new() { Text = "Penyaring bising", AutoSize = true, Checked = true };
+    private readonly CheckBox echo = new() { Text = "Echo ringan", AutoSize = true };
+    private readonly CheckBox reverb = new() { Text = "Reverb", AutoSize = true };
+    private readonly Button refresh = new() { Text = "Segarkan", AutoSize = true };
+    private readonly Button live = new() { Text = "Mulai", AutoSize = true };
+    private readonly Button record = new() { Text = "Mulai Rekam", AutoSize = true };
+    private readonly Button original = new() { Text = "Putar Asli", AutoSize = true };
+    private readonly Button processed = new() { Text = "Putar dengan Efek", AutoSize = true };
+    private readonly Button withoutTone = new() { Text = "Putar Tanpa Studio", AutoSize = true };
+    private readonly Label status = new() { AutoSize = true, Dock = DockStyle.Fill };
+    private readonly LinkLabel install = new() { Text = "Unduh VB-CABLE", AutoSize = true };
+    private readonly System.Windows.Forms.Timer recordTimer = new() { Interval = 5000 };
+    private readonly ToolStripMenuItem trayLive = new("Mulai");
+    private readonly ContextMenuStrip trayMenu = new();
+    private readonly NotifyIcon tray = new() { Text = "Saring Mic" };
+
+    private Endpoint? cable;
+    private AudioSession? session;
+    private WasapiRecorder? recorder;
+    private WasapiPlayer? player;
+    private MMDevice? recordingDevice;
+    private MMDevice? playbackDevice;
+    private float[]? recording;
+    private int samplesRecorded;
+    private bool changingPreset;
+    private bool quitting;
+
+    private Endpoint? Input => microphones.SelectedItem as Endpoint;
+    private AudioSettings Settings => new(suppression.Checked, (Tone)tones.SelectedIndex, echo.Checked, reverb.Checked);
+
+    internal MainForm()
+    {
+        Text = "Saring Mic";
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+        tray.Icon = Icon;
+        AutoScaleMode = AutoScaleMode.Font;
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(570, 340);
+        MinimumSize = new Size(480, 380);
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoScroll = true, ColumnCount = 2, Padding = new Padding(16),
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        AddRow(layout, new Label { Text = "Mikrofon sumber", AutoSize = true });
+        microphones.DisplayMember = nameof(Endpoint.Name);
+        AddRow(layout, microphones, refresh);
+        AddRow(layout, new Label { Text = "Karakter vokal", AutoSize = true });
+        tones.Items.AddRange(["Bersih", "Studio", "Vokal Konser"]);
+        tones.SelectedIndex = 0;
+        AddRow(layout, tones);
+        AddRow(layout, Flow(suppression, echo, reverb));
+        AddRow(layout, Flow(live, install));
+        AddRow(layout, new Label
+        {
+            Text = "Di aplikasi panggilan, pilih CABLE Output sebagai mikrofon.",
+            AutoSize = true,
+        });
+        AddRow(layout, new Label { Text = "Tes Suara", AutoSize = true, Margin = new Padding(3, 18, 3, 0) });
+        AddRow(layout, Flow(record, original, processed, withoutTone));
+        AddRow(layout, status);
+        Controls.Add(layout);
+
+        refresh.Click += (_, _) => RefreshDevices();
+        microphones.SelectedIndexChanged += (_, _) => UpdateControls();
+        live.Click += (_, _) => ToggleLive();
+        trayLive.Click += (_, _) => ToggleLive();
+        suppression.CheckedChanged += (_, _) => ApplySettings();
+        echo.CheckedChanged += (_, _) => ApplySettings();
+        reverb.CheckedChanged += (_, _) => ApplySettings();
+        tones.SelectedIndexChanged += (_, _) =>
+        {
+            if (Settings.Tone == Tone.Concert)
+            {
+                changingPreset = true;
+                suppression.Checked = false;
+                echo.Checked = reverb.Checked = true;
+                changingPreset = false;
+            }
+            ApplySettings();
+        };
+
+        record.Click += (_, _) => ToggleRecording();
+        recordTimer.Tick += (_, _) => FinishRecording();
+        original.Click += (_, _) => PlayRecording(null);
+        processed.Click += (_, _) => PlayRecording(Settings);
+        withoutTone.Click += (_, _) => PlayRecording(Settings with { Tone = Tone.Clean });
+        install.LinkClicked += (_, _) =>
+        {
+            try
+            {
+                using var browser = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "https://vb-audio.com/Cable/") { UseShellExecute = true });
+            }
+            catch (Exception error)
+            {
+                status.Text = $"Buka https://vb-audio.com/Cable/ untuk mengunduh VB-CABLE. {error.Message}";
+            }
+        };
+
+        trayMenu.Items.Add("Buka Pengaturan", null, (_, _) => ShowSettings());
+        trayMenu.Items.Add(trayLive);
+        trayMenu.Items.Add("Keluar dari Saring Mic", null, (_, _) =>
+        {
+            quitting = true;
+            Close();
+        });
+        tray.ContextMenuStrip = trayMenu;
+        tray.DoubleClick += (_, _) => ShowSettings();
+        tray.Visible = true;
+        Shown += (_, _) => RefreshDevices();
+    }
+
+    private static void AddRow(TableLayoutPanel layout, Control first, Control? second = null)
+    {
+        int row = layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(first, 0, row);
+        if (second is null)
+            layout.SetColumnSpan(first, 2);
+        else
+            layout.Controls.Add(second, 1, row);
+    }
+
+    private static FlowLayoutPanel Flow(params Control[] controls)
+    {
+        var row = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+        row.Controls.AddRange(controls);
+        return row;
+    }
+
+    private static bool IsCable(MMDevice device) =>
+        device.DeviceFriendlyName.Equals("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase) ||
+        device.FriendlyName.Contains("(VB-Audio Virtual Cable)", StringComparison.OrdinalIgnoreCase);
+
+    private void RefreshDevices()
+    {
+        try
+        {
+            using var devices = new MMDeviceEnumerator();
+            string? preferred = Input?.Id;
+            if (preferred is null && devices.TryGetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia, out var defaultMic))
+            {
+                using (defaultMic)
+                    preferred = defaultMic.ID;
+            }
+
+            using var inputs = devices.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
+            using var outputs = devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active);
+            var available = new List<Endpoint>();
+            bool cableCaptureActive = false;
+            foreach (var input in inputs)
+            {
+                using (input)
+                {
+                    if (IsCable(input))
+                        cableCaptureActive = true;
+                    else
+                        available.Add(new Endpoint(input.ID, input.FriendlyName));
+                }
+            }
+
+            cable = null;
+            if (cableCaptureActive)
+            {
+                foreach (var output in outputs)
+                {
+                    using (output)
+                    {
+                        if (!IsCable(output))
+                            continue;
+
+                        var endpoint = new Endpoint(output.ID, output.FriendlyName);
+                        cable ??= endpoint;
+                        if (endpoint.Name.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase))
+                        {
+                            cable = endpoint;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            microphones.BeginUpdate();
+            microphones.Items.Clear();
+            microphones.Items.AddRange(available.ToArray());
+            microphones.SelectedIndex = available.Count == 0
+                ? -1
+                : Math.Max(0, available.FindIndex(endpoint => endpoint.Id == preferred));
+            microphones.EndUpdate();
+            status.Text = cable is null ? "Aktifkan CABLE Input dan CABLE Output. Tes Suara tetap tersedia."
+                : $"Output virtual tersedia ({cable.Name}).";
+        }
+        catch (Exception error)
+        {
+            status.Text = $"Gagal membaca perangkat audio. {error.Message}";
+        }
+        UpdateControls();
+    }
+
+    private void ToggleLive()
+    {
+        if (session is not null)
+        {
+            StopLive("Mikrofon virtual berhenti.");
+            return;
+        }
+
+        if (Input is not { } input || cable is not { } output || recorder is not null)
+            return;
+
+        StopPlayback();
+        try
+        {
+            var current = new AudioSession();
+            session = current;
+            current.Start(input.Id, output.Id, Settings, error =>
+            {
+                if (session == current)
+                    StopLive($"Sambungan audio berhenti. {error?.Message}");
+            });
+            status.Text = "Mikrofon virtual aktif.";
+        }
+        catch (Exception error)
+        {
+            StopLive($"Gagal memulai audio. {error.Message}");
+        }
+        UpdateControls();
+    }
+
+    private void StopLive(string message)
+    {
+        var current = session;
+        session = null;
+        current?.Dispose();
+        status.Text = message;
+        UpdateControls();
+    }
+
+    private void ApplySettings()
+    {
+        if (!changingPreset)
+        {
+            session?.Apply(Settings);
+            UpdateControls();
+        }
+    }
+
+    private void ToggleRecording()
+    {
+        if (recorder is not null)
+        {
+            FinishRecording();
+            return;
+        }
+        if (Input is not { } input || session is not null)
+            return;
+
+        StopPlayback();
+        try
+        {
+            using var devices = new MMDeviceEnumerator();
+            recordingDevice = devices.GetDevice(input.Id);
+            var current = AudioSession.CreateRecorder(recordingDevice);
+            recorder = current;
+            var samples = new float[AudioPipeline.SampleRate * 5];
+            recording = null;
+            samplesRecorded = 0;
+            current.DataAvailable += (bytes, _, _, _) =>
+            {
+                var incoming = MemoryMarshal.Cast<byte, float>(bytes);
+                int count = Math.Min(incoming.Length, samples.Length - samplesRecorded);
+                incoming[..count].CopyTo(samples.AsSpan(samplesRecorded));
+                samplesRecorded += count;
+            };
+            current.RecordingStopped += (_, args) =>
+            {
+                if (recorder == current)
+                    FinishRecording(args.Exception ?? new InvalidOperationException("Sambungan mikrofon berhenti."));
+            };
+            recording = samples;
+            current.StartRecording();
+            recordTimer.Start();
+            status.Text = "Merekam hingga lima detik…";
+        }
+        catch (Exception error)
+        {
+            FinishRecording(error);
+        }
+        UpdateControls();
+    }
+
+    private void FinishRecording(Exception? error = null)
+    {
+        recordTimer.Stop();
+        var current = recorder;
+        recorder = null;
+        current?.Dispose();
+        recordingDevice?.Dispose();
+        recordingDevice = null;
+
+        if (error is not null || samplesRecorded == 0)
+        {
+            recording = null;
+            status.Text = error is null ? "Belum ada suara yang direkam." : $"Gagal merekam. {error.Message}";
+        }
+        else if (recording is not null)
+        {
+            Array.Resize(ref recording, samplesRecorded);
+            status.Text = "Rekaman siap diputar.";
+        }
+        UpdateControls();
+    }
+
+    private void PlayRecording(AudioSettings? settings)
+    {
+        if (recording is not { } samples || recorder is not null || session is not null)
+            return;
+
+        StopPlayback();
+        try
+        {
+            using var devices = new MMDeviceEnumerator();
+            playbackDevice = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            if (IsCable(playbackDevice))
+                throw new InvalidOperationException("Pilih headphone atau speaker sebagai output default Windows.");
+
+            var current = AudioSession.CreatePlayer(playbackDevice);
+            player = current;
+            current.PlaybackStopped += (_, args) =>
+            {
+                if (player != current)
+                    return;
+                StopPlayback();
+                status.Text = args.Exception is { } error ? $"Gagal memutar. {error.Message}" : "Rekaman siap diputar.";
+            };
+            current.Init(new VoiceRecording(settings is { } effects ? AudioPipeline.Preview(samples, effects) : samples));
+            current.Play();
+            status.Text = "Memutar rekaman…";
+        }
+        catch (Exception error)
+        {
+            StopPlayback();
+            status.Text = $"Gagal memutar. {error.Message}";
+        }
+    }
+
+    private void StopPlayback()
+    {
+        var current = player;
+        player = null;
+        current?.Dispose();
+        playbackDevice?.Dispose();
+        playbackDevice = null;
+    }
+
+    private void UpdateControls()
+    {
+        bool idle = session is null && recorder is null;
+        microphones.Enabled = idle && microphones.Items.Count > 0;
+        refresh.Enabled = idle;
+        live.Enabled = trayLive.Enabled = session is not null || (idle && Input is not null && cable is not null);
+        live.Text = trayLive.Text = session is null ? "Mulai" : "Berhenti";
+        record.Enabled = session is null && Input is not null;
+        record.Text = recorder is null ? "Mulai Rekam" : "Selesai Rekam";
+        original.Enabled = processed.Enabled = idle && recording is not null;
+        withoutTone.Visible = Settings.Tone != Tone.Clean;
+        withoutTone.Text = Settings.Tone == Tone.Concert ? "Putar Tanpa Vokal Konser" : "Putar Tanpa Studio";
+        withoutTone.Enabled = original.Enabled;
+        install.Visible = cable is null;
+    }
+
+    private void ShowSettings()
+    {
+        Show();
+        if (WindowState == FormWindowState.Minimized)
+            WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (!quitting && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            if (recorder is not null)
+                FinishRecording();
+            StopPlayback();
+            recording = null;
+            status.Text = session is not null ? "Mikrofon virtual aktif." : "Mikrofon virtual berhenti.";
+            UpdateControls();
+            return;
+        }
+
+        if (recorder is not null)
+            FinishRecording();
+        recordTimer.Dispose();
+        StopPlayback();
+        StopLive("Mikrofon virtual berhenti.");
+        tray.Dispose();
+        trayMenu.Dispose();
+    }
+}

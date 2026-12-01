@@ -10,8 +10,9 @@ struct AudioError: LocalizedError {
 
 struct AudioSettings: Equatable {
     var suppression = true
-    var studio = false
+    var tone = AudioToneClean
     var echo = false
+    var reverb = false
 }
 
 final class Pipeline {
@@ -78,7 +79,7 @@ final class MicrophoneSession {
 
     func apply(_ settings: AudioSettings) {
         audio_pipeline_set_suppression(pipeline.pointer, settings.suppression)
-        audio_pipeline_set_effects(pipeline.pointer, settings.studio, settings.echo)
+        audio_pipeline_set_effects(pipeline.pointer, settings.tone, settings.echo, settings.reverb)
     }
 
     func stop() {

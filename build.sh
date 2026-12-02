@@ -42,7 +42,7 @@ if [[ "${1:-}" == "--test" ]]; then
     "$build/audio-test"
     xcrun swiftc -O -target "$(uname -m)-apple-macos$minimum_os" \
         -import-objc-header Sources/AudioPipeline.h Sources/AudioDevices.swift \
-        Sources/MicrophoneSession.swift Tests/CaptureTest.swift \
+        Sources/MicrophoneSession.swift Sources/SystemAudio.swift Tests/CaptureTest.swift \
         "$build/AudioPipeline.o" "$library" -o "$build/capture-test"
     "$build/capture-test"
     exit

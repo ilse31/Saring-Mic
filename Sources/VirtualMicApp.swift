@@ -10,6 +10,12 @@ final class VirtualMicModel: ObservableObject {
     @Published var settings = AudioSettings() {
         didSet { session?.apply(settings) }
     }
+    @Published var includeSystemAudio = false {
+        didSet { applySystemAudio() }
+    }
+    @Published var systemAudioVolume: UInt32 = 70 {
+        didSet { session?.setSystemAudioVolume(Float(systemAudioVolume) / 100) }
+    }
     @Published private(set) var running = false
     @Published private(set) var starting = false
     @Published private(set) var installingDriver = false
@@ -88,8 +94,25 @@ final class VirtualMicModel: ObservableObject {
                 }
             }
             handleConfigurationChange()
+            applySystemAudio()
         } catch {
             self.error = "Gagal memulai audio. \(error.localizedDescription)"
+        }
+    }
+
+    private func applySystemAudio() {
+        guard let session, running else { return }
+        if includeSystemAudio {
+            Task { @MainActor in
+                do {
+                    try await session.startSystemAudio(volume: Float(systemAudioVolume) / 100)
+                } catch {
+                    includeSystemAudio = false
+                    self.error = "Gagal menangkap audio sistem. Izinkan Rekaman Layar di Pengaturan Sistem → Privasi & Keamanan, lalu coba lagi."
+                }
+            }
+        } else {
+            session.stopSystemAudio()
         }
     }
 
@@ -179,6 +202,31 @@ struct VirtualMicView: View {
                 }
 
                 AudioSettingsControls(settings: $model.settings)
+
+                Toggle("Sertakan audio sistem", isOn: $model.includeSystemAudio)
+                    .disabled(model.starting)
+                    .help("Mencampur suara YouTube dan aplikasi lain ke mikrofon virtual, misalnya untuk karaoke. Memerlukan izin Rekaman Layar.")
+
+                HStack {
+                    Text("Volume audio sistem")
+                        .frame(width: 112, alignment: .leading)
+                        .accessibilityHidden(true)
+                    Slider(
+                        value: Binding(
+                            get: { Double(model.systemAudioVolume) },
+                            set: { model.systemAudioVolume = UInt32($0.rounded()) }
+                        ),
+                        in: 0...100,
+                        step: 1
+                    )
+                    .disabled(!model.includeSystemAudio)
+                    .accessibilityLabel(Text("Volume audio sistem"))
+                    .accessibilityValue(Text("\(model.systemAudioVolume)%"))
+                    Text("\(model.systemAudioVolume)%")
+                        .monospacedDigit()
+                        .frame(width: 42, alignment: .trailing)
+                        .accessibilityHidden(true)
+                }
 
                 Divider()
 

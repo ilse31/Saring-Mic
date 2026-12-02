@@ -132,6 +132,20 @@ DYLD_LIBRARY_PATH="$PWD/.build/windows-audio-smoke" \
    Persentase efek bisa diubah saat aplikasi berjalan untuk membandingkan suara.
    Klik **Berhenti** untuk menghentikan pengambilan audio.
 
+### Karaoke: ikutkan suara sistem
+
+Aktifkan **Sertakan audio sistem** untuk mencampur suara YouTube, musik, atau
+aplikasi lain ke mikrofon virtual — vokal dan musik terdengar di game atau
+aplikasi panggilan. Atur **Volume audio sistem** untuk menyeimbangkan musik
+dengan suara kamu. Audio sistem tidak melewati penyaring bising dan efek
+vokal.
+
+Fitur ini menangkap audio lewat ScreenCaptureKit dan memerlukan izin
+**Rekaman Layar**: buka **Pengaturan Sistem → Privasi & Keamanan → Rekaman
+Layar**, aktifkan **Saring Mic**, lalu restart aplikasi. Kamu tetap mendengar
+suara sistem seperti biasa karena fitur ini hanya menyalin, bukan
+mengalihkan, audio.
+
 Saring Mic tampil di menu bar tanpa ikon Dock. Menutup jendela pengaturan
 membiarkan mikrofon virtual tetap aktif. Gunakan **Mulai** atau **Berhenti**
 dari menu bar untuk mengontrol mikrofon, atau pilih **Keluar dari Saring Mic**

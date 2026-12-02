@@ -32,11 +32,14 @@ final class MicrophoneSession {
     private let capture = MicrophoneInput()
     private let playback = AVAudioEngine()
     private let pipeline: Pipeline
+    private let mixer = SystemAudioMixer()
+    private let systemAudio: SystemAudioCapture
 
     var engines: [AVAudioEngine] { [capture.engine, playback] }
     var isRunning: Bool { capture.engine.isRunning && playback.isRunning }
 
     init(settings: AudioSettings) throws {
+        systemAudio = SystemAudioCapture(mixer: mixer)
         pipeline = try Pipeline()
         apply(settings)
     }
@@ -50,7 +53,7 @@ final class MicrophoneSession {
             throw AudioError("Output stereo BlackHole tidak tersedia.")
         }
 
-        let source = AVAudioSourceNode(format: stereo) { [pipeline] _, _, frames, buffers in
+        let source = AVAudioSourceNode(format: stereo) { [pipeline, mixer] _, _, frames, buffers in
             let channels = UnsafeMutableAudioBufferListPointer(buffers)
             guard channels.count == 2,
                   let left = channels[0].mData?.assumingMemoryBound(to: Float.self),
@@ -58,6 +61,7 @@ final class MicrophoneSession {
                 return kAudio_ParamError
             }
             audio_pipeline_render(pipeline.pointer, left, right, Int(frames))
+            mixer.mix(left: left, right: right, count: Int(frames))
             return noErr
         }
         playback.attach(source)
@@ -82,7 +86,21 @@ final class MicrophoneSession {
         audio_pipeline_set_effects(pipeline.pointer, settings.tone, settings.echo, settings.reverb)
     }
 
+    func startSystemAudio(volume: Float) async throws {
+        mixer.gain = volume
+        try await systemAudio.start()
+    }
+
+    func stopSystemAudio() {
+        systemAudio.stop()
+    }
+
+    func setSystemAudioVolume(_ volume: Float) {
+        mixer.gain = volume
+    }
+
     func stop() {
+        systemAudio.stop()
         capture.stop()
         playback.stop()
     }

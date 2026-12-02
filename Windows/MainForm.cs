@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
@@ -20,7 +21,10 @@ internal sealed class MainForm : Form
     private readonly Button processed = new() { Text = "Putar dengan Efek", AutoSize = true };
     private readonly Button withoutTone = new() { Text = "Putar Tanpa Studio", AutoSize = true };
     private readonly Label status = new() { AutoSize = true, Dock = DockStyle.Fill };
-    private readonly LinkLabel install = new() { Text = "Unduh VB-CABLE", AutoSize = true };
+    private readonly LinkLabel install = new() { Text = "Panduan VB-CABLE", AutoSize = true };
+    private readonly Button installDriver = new() { Text = "Pasang VB-CABLE", AutoSize = true };
+    private readonly Label updateLabel = new() { AutoSize = true, Visible = false };
+    private readonly Button updateButton = new() { Text = "Perbarui", AutoSize = true, Visible = false };
     private readonly System.Windows.Forms.Timer recordTimer = new() { Interval = 5000 };
     private readonly ToolStripMenuItem trayLive = new("Mulai");
     private readonly ContextMenuStrip trayMenu = new();
@@ -35,6 +39,8 @@ internal sealed class MainForm : Form
     private float[]? recording;
     private int samplesRecorded;
     private bool changingPreset;
+    private bool installingDriver;
+    private AppUpdate? pendingUpdate;
     private bool quitting;
 
     private Endpoint? Input => microphones.SelectedItem as Endpoint;
@@ -66,7 +72,7 @@ internal sealed class MainForm : Form
         AddLevel(layout, "Penyaring bising", suppression);
         AddLevel(layout, "Echo ringan", echo);
         AddLevel(layout, "Reverb", reverb);
-        AddRow(layout, Flow(live, install));
+        AddRow(layout, Flow(live, installDriver, install));
         AddRow(layout, new Label
         {
             Text = "Di aplikasi panggilan, pilih CABLE Output sebagai mikrofon.",
@@ -74,6 +80,7 @@ internal sealed class MainForm : Form
         });
         AddRow(layout, new Label { Text = "Tes Suara", AutoSize = true, Margin = new Padding(3, 18, 3, 0) });
         AddRow(layout, Flow(record, original, processed, withoutTone));
+        AddRow(layout, Flow(updateLabel, updateButton));
         AddRow(layout, status);
         Controls.Add(layout);
 
@@ -98,6 +105,7 @@ internal sealed class MainForm : Form
         original.Click += (_, _) => PlayRecording(null);
         processed.Click += (_, _) => PlayRecording(Settings);
         withoutTone.Click += (_, _) => PlayRecording(Settings with { Tone = Tone.Clean });
+        installDriver.Click += async (_, _) => await InstallCableDriver();
         install.LinkClicked += (_, _) =>
         {
             try
@@ -111,6 +119,7 @@ internal sealed class MainForm : Form
             }
         };
 
+        updateButton.Click += async (_, _) => await InstallUpdate();
         trayMenu.Items.Add("Buka Pengaturan", null, (_, _) => ShowSettings());
         trayMenu.Items.Add(trayLive);
         trayMenu.Items.Add("Keluar dari Saring Mic", null, (_, _) =>
@@ -121,7 +130,11 @@ internal sealed class MainForm : Form
         tray.ContextMenuStrip = trayMenu;
         tray.DoubleClick += (_, _) => ShowSettings();
         tray.Visible = true;
-        Shown += (_, _) => RefreshDevices();
+        Shown += async (_, _) =>
+        {
+            RefreshDevices();
+            await CheckUpdate();
+        };
     }
 
     private static void AddRow(TableLayoutPanel layout, Control first, Control? second = null)
@@ -388,6 +401,86 @@ internal sealed class MainForm : Form
         playbackDevice = null;
     }
 
+    private async Task CheckUpdate()
+    {
+        var update = await AppUpdater.CheckAsync();
+        if (update is null)
+            return;
+        pendingUpdate = update;
+        updateLabel.Text = $"Versi {update.Version} tersedia.";
+        updateLabel.Visible = updateButton.Visible = true;
+    }
+
+    private async Task InstallUpdate()
+    {
+        if (pendingUpdate is not { } update || !updateButton.Enabled)
+            return;
+        updateButton.Enabled = false;
+        try
+        {
+            status.Text = "Mengunduh pembaruan…";
+            string stage = Path.Combine(Path.GetTempPath(), $"SaringMic-update-{update.Version}");
+            if (Directory.Exists(stage))
+                Directory.Delete(stage, recursive: true);
+            await AppUpdater.DownloadAsync(update, stage);
+
+            StopLive("Memasang pembaruan…");
+            StopPlayback();
+            if (recorder is not null)
+                FinishRecording();
+            AppUpdater.LaunchUpdater(stage, AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar));
+            Application.Exit();
+        }
+        catch (Exception error)
+        {
+            status.Text = $"Gagal memperbarui. {error.Message}";
+            updateButton.Enabled = true;
+        }
+    }
+
+    private async Task InstallCableDriver()
+    {
+        if (installingDriver)
+            return;
+        installingDriver = true;
+        UpdateControls();
+        try
+        {
+            status.Text = "Mengunduh VB-CABLE…";
+            string zipPath = Path.Combine(Path.GetTempPath(), "VBCABLE_Driver_Pack46.zip");
+            const string packageUrl = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip";
+            using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) })
+            await using (var stream = await http.GetStreamAsync(packageUrl))
+            await using (var file = File.Create(zipPath))
+                await stream.CopyToAsync(file);
+
+            string extractDir = Path.Combine(Path.GetTempPath(), "VBCABLE_Driver_Pack46");
+            if (Directory.Exists(extractDir))
+                Directory.Delete(extractDir, recursive: true);
+            ZipFile.ExtractToDirectory(zipPath, extractDir);
+            string? setup = Directory.GetFiles(extractDir, "*Setup*.exe", SearchOption.AllDirectories)
+                .OrderByDescending(path => path.Contains("x64", StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault();
+            if (setup is null)
+                throw new FileNotFoundException("Installer VB-CABLE tidak ditemukan dalam paket unduhan.");
+
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(setup)
+            {
+                UseShellExecute = true, Verb = "runas",
+            });
+            status.Text = "Selesaikan instalasi VB-CABLE, lalu restart Windows. Setelah kembali, klik Segarkan.";
+        }
+        catch (Exception error)
+        {
+            status.Text = $"Gagal memasang VB-CABLE otomatis. Unduh manual dari vb-audio.com/Cable. {error.Message}";
+        }
+        finally
+        {
+            installingDriver = false;
+            UpdateControls();
+        }
+    }
+
     private void UpdateControls()
     {
         bool idle = session is null && recorder is null;
@@ -401,6 +494,8 @@ internal sealed class MainForm : Form
         withoutTone.Visible = Settings.Tone != Tone.Clean;
         withoutTone.Text = Settings.Tone == Tone.Concert ? "Putar Tanpa Vokal Konser" : "Putar Tanpa Studio";
         withoutTone.Enabled = original.Enabled;
+        installDriver.Visible = cable is null;
+        installDriver.Enabled = cable is null && !installingDriver;
         install.Visible = cable is null;
     }
 

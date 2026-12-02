@@ -24,13 +24,16 @@ paket. Jika kamu memakai kode sumber, ikuti
 
 ### 2. Pasang driver VB-CABLE
 
-1. Unduh paket **VB-CABLE** untuk Windows dari situs resmi. Untuk Windows on
-   Arm, pilih paket yang mencantumkan dukungan **ARM64**.
-   [Unduh VB-CABLE](https://vb-audio.com/Cable/)
-2. Ekstrak seluruh isi ZIP driver. Klik kanan `VBCABLE_Setup_x64.exe` lalu pilih
+Cara tercepat: buka `Saring Mic.exe` dan klik **Pasang VB-CABLE** — aplikasi
+mengunduh paket resmi lalu menjalankan installer (Windows akan meminta izin
+administrator). Alternatifnya, unduh paket **VB-CABLE** untuk Windows dari
+situs resmi. Untuk Windows on Arm, pilih paket yang mencantumkan dukungan
+**ARM64**. [Unduh VB-CABLE](https://vb-audio.com/Cable/)
+
+1. Ekstrak seluruh isi ZIP driver. Klik kanan `VBCABLE_Setup_x64.exe` lalu pilih
    **Run as administrator**. Nama installer 64-bit ini juga dipakai di paket
    VB-CABLE yang mendukung ARM64.
-3. Klik **Install Driver**, lalu restart Windows. Setelah masuk kembali, buka
+2. Klik **Install Driver**, lalu restart Windows. Setelah masuk kembali, buka
    **Settings → System → Sound** dan cek bahwa **CABLE Input** muncul di
    **Output** serta **CABLE Output** muncul di **Input**.
    [Panduan VB-CABLE](https://vb-audio.com/Cable/VBCABLE_ReferenceManual.pdf#page=3)
@@ -106,7 +109,10 @@ DYLD_LIBRARY_PATH="$PWD/.build/windows-audio-smoke" \
 
 ## Menjalankan di macOS
 
-1. Instal BlackHole 2ch satu kali. macOS akan meminta otorisasi administrator.
+1. Instal BlackHole 2ch satu kali. Cara tercepat: buka `Saring Mic.app` dan
+   klik **Pasang BlackHole 2ch** — aplikasi mengunduh installer resmi lalu
+   membukanya; selesaikan instalasi di jendela Installer dan restart Mac jika
+   diminta. Alternatifnya, instal lewat Homebrew:
 
    ```sh
    brew install --cask blackhole-2ch
@@ -205,5 +211,8 @@ git push origin v0.1.0
 
 Setelah semua build dan tes lulus, workflow memublikasikan empat ZIP bersama
 `SHA256SUMS.txt` ke GitHub Releases. Versi aplikasi pada paket rilis mengikuti
-tag. Build macOS memakai tanda tangan ad-hoc dan belum dinotarisasi oleh Apple.
+tag. Kedua platform memeriksa rilis terbaru dari GitHub saat aplikasi dibuka
+dan menawarkan tombol **Perbarui** yang mengunduh paket resmi, memverifikasi
+checksum, lalu memasangnya secara otomatis. Build macOS memakai tanda tangan
+ad-hoc dan belum dinotarisasi oleh Apple.
 Paket Windows menyertakan runtime .NET dan memakai driver VB-CABLE yang dipasang terpisah.

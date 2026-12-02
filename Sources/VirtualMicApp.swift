@@ -12,7 +12,11 @@ final class VirtualMicModel: ObservableObject {
     }
     @Published private(set) var running = false
     @Published private(set) var starting = false
+    @Published private(set) var installingDriver = false
+    @Published private(set) var driverInstallerOpened = false
     @Published private(set) var error: String?
+
+    let updater = AppUpdater()
 
     private var session: MicrophoneSession?
     private var observers: [NSObjectProtocol] = []
@@ -89,6 +93,36 @@ final class VirtualMicModel: ObservableObject {
         }
     }
 
+    func installDriver() {
+        guard !installingDriver else { return }
+        installingDriver = true
+        driverInstallerOpened = false
+        error = nil
+        Task {
+            defer { installingDriver = false }
+            do {
+                let (downloaded, response) = try await URLSession.shared.download(from: VirtualAudioDriver.installer)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                    throw AudioError("Server BlackHole menolak unduhan (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
+                }
+                let destination = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("BlackHole2ch.pkg")
+                try? FileManager.default.removeItem(at: destination)
+                try FileManager.default.moveItem(at: downloaded, to: destination)
+                NSWorkspace.shared.open(destination)
+                driverInstallerOpened = true
+                // Poll sampai BlackHole muncul atau pengguna membatalkan instalasi.
+                for _ in 0..<90 where output == nil {
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                    refreshDevices()
+                }
+                driverInstallerOpened = false
+            } catch {
+                self.error = "Gagal memasang BlackHole. \(error.localizedDescription)"
+            }
+        }
+    }
+
     func stop() {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
@@ -108,6 +142,7 @@ final class VirtualMicModel: ObservableObject {
 @MainActor
 struct VirtualMicView: View {
     @ObservedObject var model: VirtualMicModel
+    @ObservedObject var updater: AppUpdater
     @Binding var voiceTestDevice: AudioDevice?
 
     var body: some View {
@@ -159,13 +194,45 @@ struct VirtualMicView: View {
             .padding(16)
             .background(.background, in: RoundedRectangle(cornerRadius: 14))
 
+            if let version = updater.latestVersion {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Text("Versi \(version) tersedia")
+                            .font(.callout)
+                        Spacer()
+                        if updater.updating { ProgressView().controlSize(.small) }
+                        Button(updater.updating ? "Memasang…" : "Perbarui") {
+                            updater.install()
+                        }
+                        .disabled(updater.updating)
+                    }
+                    if let updateError = updater.updateError {
+                        Text(updateError).font(.caption).foregroundStyle(.orange)
+                    }
+                }
+            }
+
             if let error = model.error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.orange)
             } else if model.output == nil {
-                Link("Instal BlackHole 2ch", destination: URL(string: "https://github.com/ExistentialAudio/BlackHole/wiki/Installation")!)
-                    .font(.callout)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        Button(model.installingDriver ? "Memasang BlackHole…" : "Pasang BlackHole 2ch") {
+                            model.installDriver()
+                        }
+                        .disabled(model.installingDriver)
+                        Link("Panduan manual", destination: VirtualAudioDriver.guide)
+                            .font(.callout)
+                    }
+                    if model.driverInstallerOpened {
+                        Text("Selesaikan instalasi di jendela Installer, lalu restart Mac jika diminta. Saring Mic memeriksa otomatis.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.callout)
             } else {
                 Text("Pilih BlackHole 2ch sebagai mikrofon di aplikasi tujuan.")
                     .font(.callout)
@@ -191,7 +258,10 @@ struct VirtualMicView: View {
         .padding(22)
         .frame(width: 460, alignment: .leading)
         .sheet(item: $voiceTestDevice) { VoiceTestView(device: $0, settings: $model.settings) }
-        .onAppear { model.refreshDevices() }
+        .onAppear {
+            model.refreshDevices()
+            Task { await updater.check() }
+        }
         .onDisappear { voiceTestDevice = nil }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshDevices()
@@ -288,7 +358,7 @@ struct VirtualMicApp: App {
 
     var body: some Scene {
         Window("Saring Mic", id: "virtual-mic") {
-            VirtualMicView(model: model, voiceTestDevice: $voiceTestDevice)
+            VirtualMicView(model: model, updater: model.updater, voiceTestDevice: $voiceTestDevice)
         }
         .windowResizability(.contentSize)
 

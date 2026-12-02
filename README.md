@@ -141,10 +141,13 @@ dengan suara kamu. Audio sistem tidak melewati penyaring bising dan efek
 vokal.
 
 Fitur ini menangkap audio lewat ScreenCaptureKit dan memerlukan izin
-**Rekaman Layar**: buka **Pengaturan Sistem → Privasi & Keamanan → Rekaman
-Layar**, aktifkan **Saring Mic**, lalu restart aplikasi. Kamu tetap mendengar
-suara sistem seperti biasa karena fitur ini hanya menyalin, bukan
-mengalihkan, audio.
+**Rekaman Layar & Audio Sistem**: buka **Pengaturan Sistem → Privasi &
+Keamanan → Rekaman Layar & Audio Sistem**, aktifkan **Saring Mic**, lalu
+**keluar dan buka ulang aplikasi** — macOS baru menerapkan izin setelah
+aplikasi dibuka ulang. Kamu tetap mendengar suara sistem seperti biasa
+karena fitur ini hanya menyalin, bukan mengalihkan, audio. Karena aplikasi
+memakai tanda tangan ad-hoc, izin ini perlu diaktifkan ulang setiap kali
+aplikasi diperbarui.
 
 Saring Mic tampil di menu bar tanpa ikon Dock. Menutup jendela pengaturan
 membiarkan mikrofon virtual tetap aktif. Gunakan **Mulai** atau **Berhenti**

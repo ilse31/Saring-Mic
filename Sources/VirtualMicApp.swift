@@ -108,7 +108,7 @@ final class VirtualMicModel: ObservableObject {
                     try await session.startSystemAudio(volume: Float(systemAudioVolume) / 100)
                 } catch {
                     includeSystemAudio = false
-                    self.error = "Gagal menangkap audio sistem. Izinkan Rekaman Layar di Pengaturan Sistem → Privasi & Keamanan, lalu coba lagi."
+                    self.error = "Gagal menangkap audio sistem. Izinkan di Pengaturan Sistem → Privasi & Keamanan → Rekaman Layar & Audio Sistem, lalu keluar dan buka ulang Saring Mic."
                 }
             }
         } else {

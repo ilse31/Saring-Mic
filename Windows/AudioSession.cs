@@ -13,6 +13,7 @@ internal sealed unsafe class AudioPipeline : SafeHandleZeroOrMinusOneIsInvalid, 
 {
     internal const int SampleRate = 48000;
     internal static readonly WaveFormat CaptureFormat = WaveFormat.CreateIeeeFloatWaveFormat(SampleRate, 1);
+    internal volatile SystemAudioMixer? SystemAudio;
     public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(SampleRate, 2);
 
     internal AudioPipeline() : base(ownsHandle: true)
@@ -47,6 +48,7 @@ internal sealed unsafe class AudioPipeline : SafeHandleZeroOrMinusOneIsInvalid, 
         const int frameSize = 480;
         float* left = stackalloc float[frameSize];
         float* right = stackalloc float[frameSize];
+        Span<float> music = stackalloc float[frameSize];
         for (int offset = 0; offset < stereo.Length; offset += frameSize * 2)
         {
             int frames = Math.Min(frameSize, (stereo.Length - offset) / 2);
@@ -58,6 +60,7 @@ internal sealed unsafe class AudioPipeline : SafeHandleZeroOrMinusOneIsInvalid, 
                 stereo[offset + i * 2] = left[i];
                 stereo[offset + i * 2 + 1] = right[i];
             }
+            SystemAudio?.Mix(stereo.Slice(offset, frames * 2), music[..frames]);
         }
         return buffer.Length;
     }
@@ -107,6 +110,35 @@ internal sealed unsafe class AudioPipeline : SafeHandleZeroOrMinusOneIsInvalid, 
     }
 }
 
+internal sealed class SystemAudioMixer(int volume)
+{
+    private readonly BufferedWaveProvider buffer = new(AudioPipeline.CaptureFormat, TimeSpan.FromMilliseconds(150))
+    {
+        ReadFully = false,
+        DiscardOnBufferOverflow = true,
+    };
+
+    internal volatile int Volume = volume;
+
+    internal void Capture(ReadOnlySpan<byte> bytes) => buffer.AddSamples(bytes);
+
+    internal void Mix(Span<float> stereo, Span<float> scratch)
+    {
+        int available = buffer.Read(MemoryMarshal.AsBytes(scratch)) / sizeof(float);
+        float gain = Volume / 100f;
+        if (gain == 0)
+            return;
+
+        for (int frame = 0; frame < available; frame++)
+        {
+            float sample = scratch[frame] * gain;
+            int left = frame * 2;
+            stereo[left] = Math.Clamp(stereo[left] + sample, -1f, 1f);
+            stereo[left + 1] = Math.Clamp(stereo[left + 1] + sample, -1f, 1f);
+        }
+    }
+}
+
 internal sealed class AudioSession : IDisposable
 {
     private readonly AudioPipeline pipeline = new();
@@ -114,8 +146,62 @@ internal sealed class AudioSession : IDisposable
     private WasapiPlayer? player;
     private MMDevice? inputDevice;
     private MMDevice? outputDevice;
+    private WasapiRecorder? systemRecorder;
+    private MMDevice? systemDevice;
 
     internal void Apply(AudioSettings settings) => pipeline.Apply(settings);
+
+    internal static bool IsCable(MMDevice device) =>
+        device.DeviceFriendlyName.Equals("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase) ||
+        device.FriendlyName.Contains("(VB-Audio Virtual Cable)", StringComparison.OrdinalIgnoreCase);
+
+    internal void StartSystemAudio(int volume, Action<Exception?> stopped)
+    {
+        using var devices = new MMDeviceEnumerator();
+        systemDevice = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        if (systemDevice.ID == outputDevice?.ID || IsCable(systemDevice))
+            throw new InvalidOperationException("Pilih speaker atau headphone sebagai output default Windows.");
+
+        var mixer = new SystemAudioMixer(volume);
+        var capture = new WasapiRecorderBuilder()
+            .WithDevice(systemDevice)
+            .WithLoopbackCapture()
+            .WithFormat(AudioPipeline.CaptureFormat)
+            .WithBufferLength(20)
+            .WithMmcssThreadPriority()
+            .Build();
+        systemRecorder = capture;
+        capture.DataAvailable += (bytes, _, _, _) => mixer.Capture(bytes);
+        capture.RecordingStopped += (_, args) =>
+        {
+            if (systemRecorder == capture)
+                stopped(args.Exception);
+        };
+        capture.StartRecording();
+        pipeline.SystemAudio = mixer;
+    }
+
+    internal void SetSystemAudioVolume(int volume)
+    {
+        if (pipeline.SystemAudio is { } mixer)
+            mixer.Volume = volume;
+    }
+
+    internal void StopSystemAudio()
+    {
+        pipeline.SystemAudio = null;
+        var capture = systemRecorder;
+        systemRecorder = null;
+        try
+        {
+            capture?.Dispose();
+        }
+        finally
+        {
+            systemDevice?.Dispose();
+            systemDevice = null;
+        }
+    }
 
     internal void Start(string inputId, string outputId, AudioSettings settings, Action<Exception?> stopped)
     {
@@ -150,19 +236,26 @@ internal sealed class AudioSession : IDisposable
     {
         try
         {
-            player?.Dispose();
+            StopSystemAudio();
         }
         finally
         {
             try
             {
-                recorder?.Dispose();
+                player?.Dispose();
             }
             finally
             {
-                pipeline.Dispose();
-                inputDevice?.Dispose();
-                outputDevice?.Dispose();
+                try
+                {
+                    recorder?.Dispose();
+                }
+                finally
+                {
+                    pipeline.Dispose();
+                    inputDevice?.Dispose();
+                    outputDevice?.Dispose();
+                }
             }
         }
     }

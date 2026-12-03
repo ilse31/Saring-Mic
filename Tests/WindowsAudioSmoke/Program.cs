@@ -44,4 +44,34 @@ for (int block = 0; block < 6; block++)
     }
 }
 Check(heardSignal, "Sinyal mikrofon harus muncul di output langsung setelah jeda buffer.");
-Console.WriteLine("DSP interop, dual mono and voice preview checks passed.");
+
+using var quietPipeline = new AudioPipeline();
+var music = new SystemAudioMixer(50);
+quietPipeline.SystemAudio = music;
+float[] notes = [0.5f, -0.5f];
+var noteBytes = MemoryMarshal.AsBytes(notes.AsSpan());
+music.Capture(noteBytes);
+quietPipeline.Read(buffer);
+Check(stereo.AsSpan(0, 4).SequenceEqual([0.25f, 0.25f, -0.25f, -0.25f]),
+    "Audio sistem harus terdengar di kedua kanal pada volume yang dipilih tanpa perlu sinyal mikrofon.");
+Check(stereo.AsSpan(4).IndexOfAnyExcept(0f) == -1, "Audio sistem yang habis tidak boleh diputar ulang.");
+
+music.Volume = 100;
+music.Capture(noteBytes);
+float[] vocals = [0.8f, 0.8f, -0.8f, -0.8f, 0.2f, 0.2f];
+music.Mix(vocals, new float[3]);
+Check(vocals.AsSpan().SequenceEqual([1f, 1f, -1f, -1f, 0.2f, 0.2f]),
+    "Campuran harus dibatasi ke rentang PCM dan membiarkan vokal utuh saat audio sistem habis.");
+
+music.Volume = 0;
+music.Capture(noteBytes);
+quietPipeline.Read(buffer);
+Check(stereo.AsSpan().IndexOfAnyExcept(0f) == -1, "Volume nol harus membisukan audio sistem.");
+music.Volume = 100;
+quietPipeline.Read(buffer);
+Check(stereo.AsSpan().IndexOfAnyExcept(0f) == -1, "Audio sistem saat dibisukan harus dibuang.");
+music.Capture(noteBytes);
+quietPipeline.SystemAudio = null;
+quietPipeline.Read(buffer);
+Check(stereo.AsSpan().IndexOfAnyExcept(0f) == -1, "Audio sistem harus langsung berhenti saat dilepas.");
+Console.WriteLine("DSP interop, dual mono, voice preview and system audio mixing checks passed.");

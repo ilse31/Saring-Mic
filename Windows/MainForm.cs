@@ -14,6 +14,8 @@ internal sealed class MainForm : Form
     private readonly TrackBar suppression = new() { Maximum = 100, Value = 100 };
     private readonly TrackBar echo = new() { Maximum = 100 };
     private readonly TrackBar reverb = new() { Maximum = 100 };
+    private readonly CheckBox includeSystemAudio = new() { Text = "Sertakan audio sistem", AutoSize = true };
+    private readonly TrackBar systemAudioVolume = new() { Maximum = 100, Value = 70, Enabled = false };
     private readonly Button refresh = new() { Text = "Segarkan", AutoSize = true };
     private readonly Button live = new() { Text = "Mulai", AutoSize = true };
     private readonly Button record = new() { Text = "Mulai Rekam", AutoSize = true };
@@ -53,7 +55,7 @@ internal sealed class MainForm : Form
         tray.Icon = Icon;
         AutoScaleMode = AutoScaleMode.Font;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(570, 430);
+        ClientSize = new Size(570, 500);
         MinimumSize = new Size(480, 380);
 
         var layout = new TableLayoutPanel
@@ -69,9 +71,12 @@ internal sealed class MainForm : Form
         tones.Items.AddRange(["Bersih", "Studio", "Vokal Konser"]);
         tones.SelectedIndex = 0;
         AddRow(layout, tones);
-        AddLevel(layout, "Penyaring bising", suppression);
-        AddLevel(layout, "Echo ringan", echo);
-        AddLevel(layout, "Reverb", reverb);
+        AddLevel(layout, "Penyaring bising", suppression, ApplySettings);
+        AddLevel(layout, "Echo ringan", echo, ApplySettings);
+        AddLevel(layout, "Reverb", reverb, ApplySettings);
+        AddRow(layout, includeSystemAudio);
+        AddLevel(layout, "Volume audio sistem", systemAudioVolume,
+            () => session?.SetSystemAudioVolume(systemAudioVolume.Value));
         AddRow(layout, Flow(live, installDriver, install));
         AddRow(layout, new Label
         {
@@ -88,6 +93,7 @@ internal sealed class MainForm : Form
         microphones.SelectedIndexChanged += (_, _) => UpdateControls();
         live.Click += (_, _) => ToggleLive();
         trayLive.Click += (_, _) => ToggleLive();
+        includeSystemAudio.CheckedChanged += (_, _) => ApplySystemAudio();
         tones.SelectedIndexChanged += (_, _) =>
         {
             if (Settings.Tone == Tone.Concert)
@@ -148,7 +154,7 @@ internal sealed class MainForm : Form
             layout.Controls.Add(second, 1, row);
     }
 
-    private void AddLevel(TableLayoutPanel layout, string title, TrackBar slider)
+    private static void AddLevel(TableLayoutPanel layout, string title, TrackBar slider, Action apply)
     {
         slider.AccessibleName = title;
         slider.Dock = DockStyle.Fill;
@@ -164,7 +170,7 @@ internal sealed class MainForm : Form
         slider.ValueChanged += (_, _) =>
         {
             label.Text = $"{title} {slider.Value}%";
-            ApplySettings();
+            apply();
         };
         AddRow(layout, slider, label);
     }
@@ -175,10 +181,6 @@ internal sealed class MainForm : Form
         row.Controls.AddRange(controls);
         return row;
     }
-
-    private static bool IsCable(MMDevice device) =>
-        device.DeviceFriendlyName.Equals("VB-Audio Virtual Cable", StringComparison.OrdinalIgnoreCase) ||
-        device.FriendlyName.Contains("(VB-Audio Virtual Cable)", StringComparison.OrdinalIgnoreCase);
 
     private void RefreshDevices()
     {
@@ -200,7 +202,7 @@ internal sealed class MainForm : Form
             {
                 using (input)
                 {
-                    if (IsCable(input))
+                    if (AudioSession.IsCable(input))
                         cableCaptureActive = true;
                     else
                         available.Add(new Endpoint(input.ID, input.FriendlyName));
@@ -214,7 +216,7 @@ internal sealed class MainForm : Form
                 {
                     using (output)
                     {
-                        if (!IsCable(output))
+                        if (!AudioSession.IsCable(output))
                             continue;
 
                         var endpoint = new Endpoint(output.ID, output.FriendlyName);
@@ -267,12 +269,46 @@ internal sealed class MainForm : Form
                     StopLive($"Sambungan audio berhenti. {error?.Message}");
             });
             status.Text = "Mikrofon virtual aktif.";
+            if (includeSystemAudio.Checked)
+                ApplySystemAudio();
         }
         catch (Exception error)
         {
             StopLive($"Gagal memulai audio. {error.Message}");
         }
         UpdateControls();
+    }
+
+    private void ApplySystemAudio()
+    {
+        systemAudioVolume.Enabled = includeSystemAudio.Checked;
+        if (session is not { } current)
+            return;
+
+        if (!includeSystemAudio.Checked)
+        {
+            current.StopSystemAudio();
+            status.Text = "Mikrofon virtual aktif.";
+            return;
+        }
+
+        void CaptureFailed(Exception? error)
+        {
+            if (session != current)
+                return;
+            includeSystemAudio.Checked = false;
+            status.Text = $"Audio sistem berhenti. Mikrofon virtual tetap aktif. {error?.Message}";
+        }
+
+        try
+        {
+            current.StartSystemAudio(systemAudioVolume.Value, CaptureFailed);
+            status.Text = "Mikrofon virtual aktif dengan audio sistem.";
+        }
+        catch (Exception error)
+        {
+            CaptureFailed(error);
+        }
     }
 
     private void StopLive(string message)
@@ -369,7 +405,7 @@ internal sealed class MainForm : Form
         {
             using var devices = new MMDeviceEnumerator();
             playbackDevice = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            if (IsCable(playbackDevice))
+            if (AudioSession.IsCable(playbackDevice))
                 throw new InvalidOperationException("Pilih headphone atau speaker sebagai output default Windows.");
 
             var current = AudioSession.CreatePlayer(playbackDevice);

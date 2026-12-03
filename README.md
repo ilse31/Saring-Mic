@@ -56,7 +56,19 @@ situs resmi. Untuk Windows on Arm, pilih paket yang mencantumkan dukungan
 Alur suara yang diproses adalah `Mikrofon fisik → Saring Mic → CABLE Input →
 CABLE Output → Zoom / Discord / OBS`.
 
-### 4. Tes Suara dan kontrol dari system tray
+### 4. Bagikan audio sistem untuk karaoke atau streaming
+
+Aktifkan **Sertakan audio sistem** untuk mencampur musik atau suara aplikasi
+dengan mikrofon yang sudah diproses. Atur **Volume audio sistem** (awal **70%**)
+untuk menyeimbangkannya dengan vokal. Sakelar dan volume bisa diubah selagi
+mikrofon virtual aktif.
+
+Windows menangkap suara yang diputar pada speaker atau headphone default saat
+fitur diaktifkan. Jika mengganti output, matikan lalu aktifkan kembali sakelarnya.
+Aplikasi tujuan tetap memakai **CABLE Output** sebagai mikrofon. Suara peserta
+panggilan juga bisa ikut terkirim jika diputar lewat perangkat yang sama.
+
+### 5. Tes Suara dan kontrol dari system tray
 
 Untuk membandingkan efek, klik **Berhenti** jika mikrofon virtual sedang aktif.
 Di **Tes Suara**, klik **Mulai Rekam**, lalu bicara hingga lima detik atau klik
@@ -74,7 +86,7 @@ kanan ikon tray untuk **Buka Pengaturan**, **Berhenti**, atau **Keluar dari Sari
 | Tombol **Mulai** tidak aktif | Selesaikan Tes Suara jika sedang merekam. Klik **Segarkan**, lalu pilih mikrofon fisik dan pastikan **CABLE Input** serta **CABLE Output** aktif di pengaturan suara Windows. |
 | Mikrofon fisik tidak muncul atau gagal merekam | Pastikan Windows mendeteksi mikrofon di **Settings → System → Sound → Input**. Di Windows 11, buka **Settings → Privacy & security → Microphone**, lalu aktifkan **Microphone access**, **Let apps access your microphone**, dan **Let desktop apps access your microphone**. [Panduan izin mikrofon Microsoft](https://support.microsoft.com/en-us/windows/privacy/turn-on-app-permissions-for-your-microphone-in-windows) |
 | **Tes Suara** berhasil, tetapi aplikasi tujuan tidak menerima suara | Pastikan status Saring Mic **Mikrofon virtual aktif** dan aplikasi tujuan memakai **CABLE Output**. Uji juga **CABLE Output** dari **Settings → System → Sound → Input** untuk memeriksa sinyal sebelum masuk ke aplikasi tujuan. [Panduan tes mikrofon Microsoft](https://support.microsoft.com/en-us/windows/hardware/drivers/how-to-set-up-and-test-microphones-in-windows) |
-| Suara panggilan atau suara sistem ikut masuk ke mikrofon virtual | Atur output Windows dan aplikasi panggilan ke speaker atau headphone. **CABLE Input** dipakai Saring Mic untuk mengirim suara mikrofon yang sudah diproses. |
+| Suara panggilan atau suara sistem ikut masuk ke mikrofon virtual | Matikan **Sertakan audio sistem** jika hanya ingin mengirim suara mikrofon. Gunakan speaker atau headphone untuk output Windows dan panggilan. **CABLE Input** dipakai Saring Mic untuk mengirim campuran ke mikrofon virtual. |
 | `Saring Mic.exe` gagal dibuka setelah dipindahkan | Ekstrak ulang ZIP sesuai tipe prosesor, lalu jalankan EXE dari folder hasil ekstrak beserta file pendampingnya. |
 
 ### Build Windows

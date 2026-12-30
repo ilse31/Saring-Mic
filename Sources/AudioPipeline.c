@@ -13,6 +13,9 @@ enum {
     ringSize = 16384,
     targetBuffer = 1440,
     maxBuffer = 5760,
+    burstyInput = 2400,
+    largestBurst = 4800,
+    jitterMargin = 960,
     echoDelay = 5280,
     reverbTail = 48000,
     combCount = 4,
@@ -84,6 +87,8 @@ struct AudioPipeline {
     float ring[ringSize];
     _Atomic uint64_t readHead;
     _Atomic uint64_t writeHead;
+    uint64_t seenWriteHead;
+    size_t burst;
     double fraction;
     bool playing;
 };
@@ -357,19 +362,30 @@ void audio_pipeline_render(AudioPipeline *pipeline, float *left, float *right, s
     uint64_t writeHead = atomic_load_explicit(&pipeline->writeHead, memory_order_acquire);
     uint64_t readHead = atomic_load_explicit(&pipeline->readHead, memory_order_relaxed);
     uint64_t available = writeHead - readHead;
-    if (available > maxBuffer + count) {
-        readHead = writeHead - targetBuffer - count;
+
+    // Some microphones deliver 100 ms at a time, so the buffer has to cover the wait for the next delivery.
+    size_t arrived = (size_t)(writeHead - pipeline->seenWriteHead);
+    pipeline->seenWriteHead = writeHead;
+    if (arrived > pipeline->burst)
+        pipeline->burst = arrived < largestBurst ? arrived : largestBurst;
+    bool bursty = pipeline->burst > burstyInput;
+    size_t target = bursty ? pipeline->burst / 2 + jitterMargin : targetBuffer; // average level
+    size_t start = bursty ? pipeline->burst + jitterMargin : targetBuffer;      // level after a delivery
+    size_t limit = bursty ? 2 * pipeline->burst + jitterMargin : maxBuffer;
+
+    if (available > limit + count || (bursty && !pipeline->playing && available > start + count)) {
+        readHead = writeHead - start - count;
         atomic_store_explicit(&pipeline->readHead, readHead, memory_order_release);
-        available = targetBuffer + count;
+        available = start + count;
         pipeline->fraction = 0;
     }
 
     // A small rate correction keeps two independent hardware clocks in sync.
-    double correction = ((double)available - targetBuffer) / 240000.0;
+    double correction = ((double)available - (double)target) / 240000.0;
     double step = 1 + fmin(0.005, fmax(-0.005, correction));
     double end = pipeline->fraction + count * step;
     size_t required = (size_t)end + 2;
-    if (available < required || (!pipeline->playing && available < targetBuffer)) {
+    if (available < required || (!pipeline->playing && available < start)) {
         pipeline->playing = false;
         memset(left, 0, count * sizeof(*left));
         memset(right, 0, count * sizeof(*right));

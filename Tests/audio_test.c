@@ -392,8 +392,36 @@ static float check_live_reverb(unsigned percent) {
     return wetPeak;
 }
 
+// macOS hands over microphone audio in 100 ms bursts; playback must not run dry between them.
+static void check_bursty_capture(size_t burst, size_t piece) {
+    AudioPipeline *pipe = audio_pipeline_create();
+    require(pipe != NULL, "Could not initialize bursty capture");
+    audio_pipeline_set_suppression(pipe, 0);
+
+    float input[4800], left[512], right[512];
+    for (size_t i = 0; i < 4800; i++) input[i] = 0.25f;
+    size_t captured = 0, rendered = 0, silent = 0;
+    while (rendered < 48000 * 30) {
+        while (captured <= rendered) {
+            for (size_t i = 0; i < burst; i += piece)
+                audio_pipeline_capture(pipe, input, piece);
+            captured += burst;
+        }
+        audio_pipeline_render(pipe, left, right, 512);
+        rendered += 512;
+        if (rendered <= 48000) continue;
+        for (size_t i = 0; i < 512; i++)
+            if (left[i] == 0) silent++;
+    }
+    require(silent == 0, "Bursty microphone input must play without dropouts");
+    audio_pipeline_destroy(pipe);
+}
+
 int main(void) {
     check_bypass();
+    check_bursty_capture(480, 480);
+    check_bursty_capture(4800, 4800);
+    check_bursty_capture(4800, 960);
     check_noise_suppression();
     check_voice_preview();
     check_recording_effects();

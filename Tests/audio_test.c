@@ -251,6 +251,34 @@ static void check_husky_tone(void) {
         require(output[i] == 0, "Husky tone must not hiss during silence");
 }
 
+// Loud content above 6 kHz on a low voice is heard as crinkling plastic.
+static void check_husky_does_not_crackle(void) {
+    enum { count = 96000 };
+    static float input[count], output[count];
+    for (size_t i = 0; i < count; i++)
+        for (int harmonic = 1; harmonic <= 12; harmonic++)
+            input[i] += 0.12f * sinf(6.283185307f * 130 * harmonic * i / 48000) / harmonic;
+    require(audio_preview_render(input, output, count, 0, AudioToneHusky, 0, 0), "Husky preview failed");
+
+    // Fourth-order 6 kHz high-pass.
+    float state[4] = {0};
+    double high = 0, total = 0;
+    for (size_t i = 0; i < count; i++) {
+        float sample = output[i];
+        for (int stage = 0; stage < 2; stage++) {
+            float *z = &state[2 * stage];
+            float filtered = 0.569035594f * sample + z[0];
+            z[0] = -1.138071187f * sample + 0.942809042f * filtered + z[1];
+            z[1] = 0.569035594f * sample - 0.333333333f * filtered;
+            sample = filtered;
+        }
+        if (i < count / 2) continue;
+        high += sample * sample;
+        total += output[i] * output[i];
+    }
+    require(high < 0.001 * total, "Husky tone must not crackle above 6 kHz");
+}
+
 static void check_live_new_tone(AudioTone tone) {
     AudioPipeline *pipe = audio_pipeline_create();
     require(pipe != NULL, "Could not initialize live tone");
@@ -373,6 +401,7 @@ int main(void) {
     check_live_concert_tone();
     check_deep_tone();
     check_husky_tone();
+    check_husky_does_not_crackle();
     check_live_new_tone(AudioToneHusky);
     check_live_new_tone(AudioToneDeep);
     check_live_echo(100);

@@ -46,8 +46,9 @@ typedef struct {
     Biquad presence;
     float envelope;
     uint32_t noise;
-    float breath;
-    float rasp;
+    float breath[4];
+    float breathLow;
+    float rasp[2];
 } ToneState;
 
 typedef struct {
@@ -187,11 +188,19 @@ static float white_noise(ToneState *state) {
 // Wet, husky voice: soft overdrive, an uneven vocal-fold flutter and breath that follows the voice.
 static float process_husky(ToneState *state, float sample) {
     float noise = white_noise(state);
-    state->breath += 0.35f * (noise - state->breath);
-    state->rasp += 0.012f * (noise - state->rasp);
+    // Keep the breath soft, roughly 0.8-2.5 kHz. Brighter noise sounds like crinkling plastic.
+    float breath = noise;
+    for (int i = 0; i < 4; i++) {
+        state->breath[i] += 0.28f * (breath - state->breath[i]);
+        breath = state->breath[i];
+    }
+    state->breathLow += 0.1f * (breath - state->breathLow);
+    // Two smoothing stages keep the flutter slow enough that it never clicks.
+    state->rasp[0] += 0.008f * (noise - state->rasp[0]);
+    state->rasp[1] += 0.008f * (state->rasp[0] - state->rasp[1]);
     float driven = tanhf(3 * sample) / 3;
-    float flutter = 1 + fmaxf(-0.5f, fminf(0.5f, 6 * state->rasp));
-    return driven * flutter + 0.45f * state->envelope * (noise - state->breath);
+    float flutter = 1 + fmaxf(-0.4f, fminf(0.4f, 7 * state->rasp[1]));
+    return driven * flutter + 0.9f * state->envelope * (breath - state->breathLow);
 }
 
 static float fade_mix(float mix, float target) {

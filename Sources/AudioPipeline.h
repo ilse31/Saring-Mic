@@ -10,6 +10,8 @@ typedef enum {
     AudioToneClean,
     AudioToneStudio,
     AudioToneConcert,
+    AudioToneHusky,
+    AudioToneDeep,
 } AudioTone;
 
 AudioPipeline *audio_pipeline_create(void);

@@ -196,10 +196,10 @@ struct VoiceTestView: View {
                 Button {
                     model.play(.withoutTone, settings: settings)
                 } label: {
-                    Label(settings.tone == AudioToneStudio ? "Putar Tanpa Studio" : "Putar Tanpa EQ dan Kompresi", systemImage: "play.fill")
+                    Label("Putar Tanpa Karakter Vokal", systemImage: "play.fill")
                 }
                 .disabled(model.original == nil || model.recording || model.preparing)
-                .help("Bandingkan Studio dengan pengaturan penyaring bising, Echo, dan Reverb yang sama.")
+                .help("Bandingkan karakter vokal terpilih dengan pengaturan penyaring bising, Echo, dan Reverb yang sama.")
             }
 
             if let error = model.error {

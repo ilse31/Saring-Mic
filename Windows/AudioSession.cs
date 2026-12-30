@@ -5,7 +5,7 @@ using NAudio.Wave;
 
 namespace SaringMic;
 
-internal enum Tone { Clean, Studio, Concert }
+internal enum Tone { Clean, Studio, Concert, Husky, Deep }
 
 internal readonly record struct AudioSettings(uint Suppression, Tone Tone, uint Echo, uint Reverb);
 

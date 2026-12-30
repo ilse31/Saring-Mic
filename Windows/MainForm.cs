@@ -21,7 +21,7 @@ internal sealed class MainForm : Form
     private readonly Button record = new() { Text = "Mulai Rekam", AutoSize = true };
     private readonly Button original = new() { Text = "Putar Asli", AutoSize = true };
     private readonly Button processed = new() { Text = "Putar dengan Efek", AutoSize = true };
-    private readonly Button withoutTone = new() { Text = "Putar Tanpa Studio", AutoSize = true };
+    private readonly Button withoutTone = new() { Text = "Putar Tanpa Karakter Vokal", AutoSize = true };
     private readonly Label status = new() { AutoSize = true, Dock = DockStyle.Fill };
     private readonly LinkLabel install = new() { Text = "Panduan VB-CABLE", AutoSize = true };
     private readonly Button installDriver = new() { Text = "Pasang VB-CABLE", AutoSize = true };
@@ -68,7 +68,7 @@ internal sealed class MainForm : Form
         microphones.DisplayMember = nameof(Endpoint.Name);
         AddRow(layout, microphones, refresh);
         AddRow(layout, new Label { Text = "Karakter vokal", AutoSize = true });
-        tones.Items.AddRange(["Bersih", "Studio", "Vokal Konser"]);
+        tones.Items.AddRange(["Bersih", "Studio", "Vokal Konser", "Serak Basah", "Suara Berat"]);
         tones.SelectedIndex = 0;
         AddRow(layout, tones);
         AddLevel(layout, "Penyaring bising", suppression, ApplySettings);
@@ -528,7 +528,6 @@ internal sealed class MainForm : Form
         record.Text = recorder is null ? "Mulai Rekam" : "Selesai Rekam";
         original.Enabled = processed.Enabled = idle && recording is not null;
         withoutTone.Visible = Settings.Tone != Tone.Clean;
-        withoutTone.Text = Settings.Tone == Tone.Concert ? "Putar Tanpa Vokal Konser" : "Putar Tanpa Studio";
         withoutTone.Enabled = original.Enabled;
         installDriver.Visible = cable is null;
         installDriver.Enabled = cable is null && !installingDriver;

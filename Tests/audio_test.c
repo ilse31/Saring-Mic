@@ -203,6 +203,76 @@ static void check_live_concert_tone(void) {
     audio_pipeline_destroy(pipe);
 }
 
+// Power of the processed tone relative to the input, measured after the filters settle.
+static double tone_power_ratio(AudioTone tone, float frequency, float amplitude) {
+    enum { count = 9600 };
+    float input[count], output[count];
+    for (size_t i = 0; i < count; i++)
+        input[i] = amplitude * sinf(6.283185307f * frequency * i / 48000);
+    require(audio_preview_render(input, output, count, 0, tone, 0, 0), "Tone preview failed");
+    double dry = 0, processed = 0;
+    for (size_t i = count / 2; i < count; i++) {
+        require(isfinite(output[i]) && fabsf(output[i]) < 1, "Voice tones should keep headroom");
+        dry += input[i] * input[i];
+        processed += output[i] * output[i];
+    }
+    return processed / dry;
+}
+
+static void check_deep_tone(void) {
+    require(tone_power_ratio(AudioToneDeep, 150, 0.025f) > 1.8, "Deep tone should thicken the low voice");
+    require(tone_power_ratio(AudioToneDeep, 4000, 0.025f) < 0.4, "Deep tone should darken the highs");
+    tone_power_ratio(AudioToneDeep, 150, 0.8f);
+}
+
+// Share of a low note that turns into fizz: breath and rasp show up as fast sample-to-sample changes.
+static double tone_roughness(AudioTone tone) {
+    enum { count = 48000 };
+    static float input[count], output[count];
+    for (size_t i = 0; i < count; i++)
+        input[i] = 0.2f * sinf(6.283185307f * 200 * i / 48000);
+    require(audio_preview_render(input, output, count, 0, tone, 0, 0), "Tone preview failed");
+    double fast = 0, total = 0;
+    for (size_t i = count / 2; i < count; i++) {
+        float change = output[i] - 2 * output[i - 1] + output[i - 2];
+        fast += change * change;
+        total += output[i] * output[i];
+    }
+    return fast / total;
+}
+
+static void check_husky_tone(void) {
+    require(tone_roughness(AudioToneHusky) > 20 * tone_roughness(AudioToneClean),
+            "Husky tone should add breath and rasp");
+    tone_power_ratio(AudioToneHusky, 200, 0.8f);
+    float silence[4800] = {0}, output[4800];
+    require(audio_preview_render(silence, output, 4800, 0, AudioToneHusky, 0, 0), "Husky preview failed");
+    for (size_t i = 0; i < 4800; i++)
+        require(output[i] == 0, "Husky tone must not hiss during silence");
+}
+
+static void check_live_new_tone(AudioTone tone) {
+    AudioPipeline *pipe = audio_pipeline_create();
+    require(pipe != NULL, "Could not initialize live tone");
+    audio_pipeline_set_suppression(pipe, 0);
+    double energy[3] = {0};
+    for (size_t frame = 0; frame < 60; frame++) {
+        float input[480], left[480], right[480];
+        if (frame == 20) audio_pipeline_set_effects(pipe, tone, 0, 0);
+        if (frame == 40) audio_pipeline_set_effects(pipe, AudioToneClean, 0, 0);
+        for (size_t i = 0; i < 480; i++)
+            input[i] = 0.025f * sinf(6.283185307f * 200 * i / 48000);
+        audio_pipeline_capture(pipe, input, 480);
+        audio_pipeline_render(pipe, left, right, 480);
+        if (frame % 20 >= 10)
+            for (size_t i = 0; i < 480; i++) energy[frame / 20] += left[i] * left[i];
+    }
+    require(energy[0] > 0 && energy[1] > 1.2 * energy[0] &&
+            fabs(energy[2] - energy[0]) < 0.05 * energy[0],
+            "Live voice tone should be audible and return to clean when switched off");
+    audio_pipeline_destroy(pipe);
+}
+
 static void check_live_echo(unsigned percent) {
     AudioPipeline *pipe = audio_pipeline_create();
     require(pipe != NULL, "Could not initialize live effects");
@@ -301,6 +371,10 @@ int main(void) {
     check_recording_effects();
     check_concert_tone();
     check_live_concert_tone();
+    check_deep_tone();
+    check_husky_tone();
+    check_live_new_tone(AudioToneHusky);
+    check_live_new_tone(AudioToneDeep);
     check_live_echo(100);
     check_live_echo(50);
     check_reverb_preview();

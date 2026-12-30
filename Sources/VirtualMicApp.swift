@@ -341,8 +341,10 @@ struct AudioSettingsControls: View {
                 Text("Netral").tag(AudioToneClean)
                 Text("Studio").tag(AudioToneStudio)
                 Text("Vokal Konser").tag(AudioToneConcert)
+                Text("Serak Basah").tag(AudioToneHusky)
+                Text("Suara Berat").tag(AudioToneDeep)
             }
-            .help("Studio memperjelas ucapan. Vokal Konser memakai EQ dan kompresi untuk nyanyian, serta menyalakan Echo dan Reverb.")
+            .help("Studio memperjelas ucapan. Vokal Konser memakai EQ dan kompresi untuk nyanyian, serta menyalakan Echo dan Reverb. Serak Basah menambah desah dan serak. Suara Berat menebalkan nada rendah.")
             levelSlider("Penyaring bising", level: $settings.suppression)
             levelSlider("Echo ringan", level: $settings.echo)
                 .help("Tambahkan satu pantulan pendek pada suara.")

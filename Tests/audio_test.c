@@ -417,8 +417,25 @@ static void check_bursty_capture(size_t burst, size_t piece) {
     audio_pipeline_destroy(pipe);
 }
 
+// Same situation as the Windows smoke test: one large delivery must be heard without waiting for another.
+static void check_single_burst_plays(void) {
+    AudioPipeline *pipe = audio_pipeline_create();
+    require(pipe != NULL, "Could not initialize single burst");
+    audio_pipeline_set_suppression(pipe, 0);
+    float input[480 * 7], left[480], right[480], peak = 0;
+    for (size_t i = 0; i < 480 * 7; i++) input[i] = 0.25f;
+    audio_pipeline_capture(pipe, input, 480 * 7);
+    for (int block = 0; block < 6; block++) {
+        audio_pipeline_render(pipe, left, right, 480);
+        for (size_t i = 0; i < 480; i++) peak = fmaxf(peak, left[i]);
+    }
+    require(peak > 0.2f, "A single large delivery must reach the output");
+    audio_pipeline_destroy(pipe);
+}
+
 int main(void) {
     check_bypass();
+    check_single_burst_plays();
     check_bursty_capture(480, 480);
     check_bursty_capture(4800, 4800);
     check_bursty_capture(4800, 960);

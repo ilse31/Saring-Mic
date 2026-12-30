@@ -89,6 +89,7 @@ struct AudioPipeline {
     _Atomic uint64_t writeHead;
     uint64_t seenWriteHead;
     size_t burst;
+    size_t held;
     double fraction;
     bool playing;
 };
@@ -370,7 +371,7 @@ void audio_pipeline_render(AudioPipeline *pipeline, float *left, float *right, s
         pipeline->burst = arrived < largestBurst ? arrived : largestBurst;
     bool bursty = pipeline->burst > burstyInput;
     size_t target = bursty ? pipeline->burst / 2 + jitterMargin : targetBuffer; // average level
-    size_t start = bursty ? pipeline->burst + jitterMargin : targetBuffer;      // level after a delivery
+    size_t start = bursty ? pipeline->burst : targetBuffer;                     // level needed to begin
     size_t limit = bursty ? 2 * pipeline->burst + jitterMargin : maxBuffer;
 
     if (available > limit + count || (bursty && !pipeline->playing && available > start + count)) {
@@ -387,6 +388,15 @@ void audio_pipeline_render(AudioPipeline *pipeline, float *left, float *right, s
     size_t required = (size_t)end + 2;
     if (available < required || (!pipeline->playing && available < start)) {
         pipeline->playing = false;
+        pipeline->held = 0;
+        memset(left, 0, count * sizeof(*left));
+        memset(right, 0, count * sizeof(*right));
+        return;
+    }
+
+    // Starting a little after a large delivery leaves slack for the next one to arrive late.
+    if (bursty && !pipeline->playing && pipeline->held < jitterMargin) {
+        pipeline->held += count;
         memset(left, 0, count * sizeof(*left));
         memset(right, 0, count * sizeof(*right));
         return;

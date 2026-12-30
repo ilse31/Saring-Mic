@@ -191,15 +191,19 @@ detik saat kipas menyala dan bandingkan **Putar Asli** dengan penyaring **100%**
 serta Echo dan Reverb di **0%**.
 
 - **Studio** mengurangi gemuruh dan frekuensi yang membuat suara terdengar tebal,
-  memperjelas artikulasi, dan meratakan volume. Saat Studio aktif, gunakan
-  **Putar Tanpa Studio** untuk membandingkan dengan pengaturan penyaring bising
-  serta Echo dan Reverb yang sama.
+  memperjelas artikulasi, dan meratakan volume. Saat karakter vokal selain Netral
+  aktif, gunakan **Putar Tanpa Karakter Vokal** untuk membandingkan dengan pengaturan
+  penyaring bising serta Echo dan Reverb yang sama.
 - Pilih **Karakter vokal → Vokal Konser** untuk bernyanyi. Preset memakai EQ parametrik
   dengan high-pass 90 Hz untuk meredam gemuruh, potongan 2,5 dB di 280 Hz untuk
   mengurangi suara mendem, dan tambahan 2,5 dB di 2,8 kHz untuk memperjelas vokal.
   Kompresi ringan meratakan bagian yang keras. Saat dipilih, preset menyalakan
   **Echo ringan** dan **Reverb** ke **100%**, serta mengatur **Penyaring bising**
   ke **0%**. Ketiga persentase bisa diubah lagi setelah memilih preset.
+- **Serak Basah** menghangatkan suara lalu menambahkan distorsi halus, getaran
+  serak, dan desah yang mengikuti volume bicara.
+- **Suara Berat** menebalkan nada rendah dan meredupkan nada tinggi. Tinggi nada
+  asli tidak diubah, sehingga tidak ada tambahan delay.
 - **Echo ringan** mengatur volume satu pantulan pendek.
 - **Reverb** mengatur volume gema ruangan yang memudar.
 
@@ -219,7 +223,7 @@ open ".build/Saring Mic.app"
 ```
 
 Uji otomatis mencakup bypass, routing dual mono, pemulihan saat buffer kosong,
-atenuasi noise sintetis, EQ dan kompresi Studio dan Vokal Konser, Echo dan Reverb pada pratinjau
+atenuasi noise sintetis, EQ dan kompresi Studio dan Vokal Konser, karakter Serak Basah dan Suara Berat, Echo dan Reverb pada pratinjau
 dan output langsung, serta konversi input 16, 44,1, serta 48 kHz.
 
 ## CI/CD dan rilis

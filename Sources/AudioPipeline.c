@@ -19,9 +19,10 @@ enum {
     longestComb = 2113,
     diffuserCount = 2,
     longestDiffuser = 337,
-    toneMask = 3,
-    echoShift = 2,
-    reverbShift = 9,
+    toneCount = AudioToneDeep + 1,
+    toneMask = 7,
+    echoShift = 3,
+    reverbShift = 10,
     levelMask = 127,
     maxPercent = 100,
 };
@@ -44,6 +45,9 @@ typedef struct {
     Biquad lowMid;
     Biquad presence;
     float envelope;
+    uint32_t noise;
+    float breath;
+    float rasp;
 } ToneState;
 
 typedef struct {
@@ -56,10 +60,8 @@ typedef struct {
 } ToneProfile;
 
 typedef struct {
-    ToneState studio;
-    ToneState concert;
-    float studioMix;
-    float concertMix;
+    ToneState tones[toneCount];
+    float toneMix[toneCount];
     float echoMix;
     float reverbMix;
     Reverb reverb;
@@ -177,6 +179,21 @@ static float process_tone(ToneState *state, float sample, const ToneProfile *pro
     return polished;
 }
 
+static float white_noise(ToneState *state) {
+    state->noise = 1664525u * state->noise + 1013904223u;
+    return (float)(state->noise >> 16) / 32768 - 1;
+}
+
+// Wet, husky voice: soft overdrive, an uneven vocal-fold flutter and breath that follows the voice.
+static float process_husky(ToneState *state, float sample) {
+    float noise = white_noise(state);
+    state->breath += 0.35f * (noise - state->breath);
+    state->rasp += 0.012f * (noise - state->rasp);
+    float driven = tanhf(3 * sample) / 3;
+    float flutter = 1 + fmaxf(-0.5f, fminf(0.5f, 6 * state->rasp));
+    return driven * flutter + 0.45f * state->envelope * (noise - state->breath);
+}
+
 static float fade_mix(float mix, float target) {
     const float step = 1.0f / (2 * frameSize);
     return mix + fmaxf(-step, fminf(step, target - mix));
@@ -185,30 +202,47 @@ static float fade_mix(float mix, float target) {
 static float process_voice(VoiceEffects *voice, float sample, AudioTone tone, float echo, float reverb) {
     // Peaking coefficients at 48 kHz: https://www.w3.org/TR/audio-eq-cookbook/
     // Studio: 85 Hz high-pass, -4.5 dB at 340 Hz, +5.5 dB at 3 kHz.
-    static const ToneProfile studio = {
-        .highPass = 0.0111f,
-        .lowMid = {0.986738673f, -1.932489227f, 0.947666048f, 0.934404720f},
-        .presence = {1.131139035f, -1.573540097f, 0.572048493f, 0.703187528f},
-        .threshold = 0.10f, .slope = 0.34f, .makeup = 1.5f,
-    };
-    // Concert: 90 Hz high-pass, -2.5 dB at 280 Hz, +2.5 dB at 2.8 kHz.
-    static const ToneProfile concert = {
-        .highPass = 0.011711849f,
-        .lowMid = {0.993925698f, -1.950115550f, 0.957500442f, 0.951426140f},
-        .presence = {1.046826860f, -1.605008948f, 0.672370439f, 0.719197299f},
-        .threshold = 0.14f, .slope = 0.48f, .makeup = 1.05f,
+    static const ToneProfile profiles[toneCount] = {
+        [AudioToneStudio] = {
+            .highPass = 0.0111f,
+            .lowMid = {0.986738673f, -1.932489227f, 0.947666048f, 0.934404720f},
+            .presence = {1.131139035f, -1.573540097f, 0.572048493f, 0.703187528f},
+            .threshold = 0.10f, .slope = 0.34f, .makeup = 1.5f,
+        },
+        // Concert: 90 Hz high-pass, -2.5 dB at 280 Hz, +2.5 dB at 2.8 kHz.
+        [AudioToneConcert] = {
+            .highPass = 0.011711849f,
+            .lowMid = {0.993925698f, -1.950115550f, 0.957500442f, 0.951426140f},
+            .presence = {1.046826860f, -1.605008948f, 0.672370439f, 0.719197299f},
+            .threshold = 0.14f, .slope = 0.48f, .makeup = 1.05f,
+        },
+        // Husky: 80 Hz high-pass, +4 dB at 220 Hz, +3 dB at 2.5 kHz.
+        [AudioToneHusky] = {
+            .highPass = 0.010417335f,
+            .lowMid = {1.007338744f, -1.974086838f, 0.967566953f, 0.974905697f},
+            .presence = {1.049141599f, -1.668263046f, 0.712617790f, 0.761759388f},
+            .threshold = 0.12f, .slope = 0.45f, .makeup = 1.2f,
+        },
+        // Deep: 45 Hz high-pass, +6 dB at 160 Hz, -9 dB at 3.8 kHz.
+        [AudioToneDeep] = {
+            .highPass = 0.005873171f,
+            .lowMid = {1.010429449f, -1.978607772f, 0.968612360f, 0.979041809f},
+            .presence = {0.741721060f, -1.054023987f, 0.457645648f, 0.199366708f},
+            .threshold = 0.14f, .slope = 0.55f, .makeup = 1.1f,
+        },
     };
 
-    voice->studioMix = fade_mix(voice->studioMix, tone == AudioToneStudio);
-    voice->concertMix = fade_mix(voice->concertMix, tone == AudioToneConcert);
     voice->echoMix = fade_mix(voice->echoMix, echo);
     voice->reverbMix = fade_mix(voice->reverbMix, reverb);
 
-    // Keep both filters warm so a preset change can crossfade without resetting their state.
-    float studioSample = process_tone(&voice->studio, sample, &studio);
-    float concertSample = process_tone(&voice->concert, sample, &concert);
-    float direct = sample + voice->studioMix * (studioSample - sample) +
-                   voice->concertMix * (concertSample - sample);
+    // Keep every filter warm so a preset change can crossfade without resetting its state.
+    float direct = sample;
+    for (int i = AudioToneStudio; i < toneCount; i++) {
+        float toned = process_tone(&voice->tones[i], sample, &profiles[i]);
+        if (i == AudioToneHusky) toned = process_husky(&voice->tones[i], toned);
+        voice->toneMix[i] = fade_mix(voice->toneMix[i], (int)tone == i);
+        direct += voice->toneMix[i] * (toned - sample);
+    }
     float delayed = voice->delay[voice->delayIndex];
     voice->delay[voice->delayIndex] = direct;
     voice->delayIndex = (voice->delayIndex + 1) % echoDelay;
@@ -228,11 +262,10 @@ bool audio_preview_render(const float *input, float *output, size_t count, unsig
     float echoMix = (float)clamp_percent(echo) / maxPercent;
     float reverbMix = (float)clamp_percent(reverb) / maxPercent;
     VoiceEffects voice = {
-        .studioMix = tone == AudioToneStudio ? 1.0f : 0.0f,
-        .concertMix = tone == AudioToneConcert ? 1.0f : 0.0f,
         .echoMix = echoMix,
         .reverbMix = reverbMix,
     };
+    if ((int)tone < toneCount) voice.toneMix[tone] = 1;
     size_t outputCount = audio_preview_output_count(count, echo, reverb);
     if (!suppression) {
         for (size_t i = 0; i < outputCount; i++) {
